@@ -1,0 +1,32 @@
+services:
+  scanner3d:
+    build:
+      context: ./site
+    image: scanner3d-frontend:latest
+    restart: unless-stopped
+    networks:
+      - dev
+    labels:
+      # --- roteamento via Traefik ---
+      - "traefik.enable=true"
+      - "traefik.docker.network=dev"
+
+      # Regra de host
+      - "traefik.http.routers.scanner3d.rule=Host(`scanner3d.homelab`)"
+
+      # HTTP simples (sem TLS) — porta interna do nginx
+      - "traefik.http.routers.scanner3d.entrypoints=web"
+      - "traefik.http.services.scanner3d.loadbalancer.server.port=80"
+
+      # --- HTTPS (descomente e ajuste o nome do entrypoint/certresolver) ---
+      # - "traefik.http.routers.scanner3d.entrypoints=websecure"
+      # - "traefik.http.routers.scanner3d.tls=true"
+      # - "traefik.http.routers.scanner3d.tls.certresolver=letsencrypt"
+      # - "traefik.http.routers.scanner3d-http.rule=Host(`scanner3d.homelab`)"
+      # - "traefik.http.routers.scanner3d-http.entrypoints=web"
+      # - "traefik.http.middlewares.scanner3d-redirect.redirectscheme.scheme=https"
+      # - "traefik.http.routers.scanner3d-http.middlewares=scanner3d-redirect"
+
+networks:
+  dev:
+    external: true
