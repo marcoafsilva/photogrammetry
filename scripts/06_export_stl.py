@@ -114,6 +114,12 @@ def main():
         sys.exit(1)
 
     mesh = trimesh.load(args.mesh)
+    if isinstance(mesh, trimesh.Scene):
+        geoms = [g for g in mesh.geometry.values() if isinstance(g, trimesh.Trimesh)]
+        if not geoms:
+            print("A malha carregada nao tem geometria.")
+            sys.exit(1)
+        mesh = trimesh.util.concatenate(geoms)
     mesh.apply_scale(scale)
     mesh.apply_translation(-mesh.centroid)  # centraliza na origem
 

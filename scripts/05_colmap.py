@@ -82,6 +82,8 @@ def main():
     db = p["colmap_database"]
     sparse = p["colmap_sparse"]
     dense = p["colmap_dense"]
+    # comeca limpo (evita modelos/database antigos de runs anteriores)
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
     os.makedirs(dense, exist_ok=True)
     os.makedirs(sparse, exist_ok=True)
     os.makedirs(os.path.dirname(db), exist_ok=True)
@@ -113,10 +115,18 @@ def main():
          "--image_path", images,
          "--output_path", sparse])
 
-    sparse0 = os.path.join(sparse, "0")
-    if not os.path.exists(sparse0):
-        print("O mapper nao gerou um modelo (sparse/0). Verifique as imagens.")
+    # o mapper pode gerar varios modelos (sparse/0, sparse/1...): escolhe o maior
+    models = [
+        d for d in sorted(os.listdir(sparse))
+        if os.path.isfile(os.path.join(sparse, d, "images.bin"))
+    ]
+    if not models:
+        print("O mapper nao gerou nenhum modelo. Verifique as imagens.")
         sys.exit(1)
+    best = max(models, key=lambda d: os.path.getsize(os.path.join(sparse, d, "images.bin")))
+    if len(models) > 1:
+        print(f"AVISO: mapper gerou {len(models)} modelos; usando o maior (sparse/{best}).")
+    sparse0 = os.path.join(sparse, best)
 
     sparse0_txt = os.path.join(sparse, "0_txt")
     os.makedirs(sparse0_txt, exist_ok=True)
@@ -124,6 +134,14 @@ def main():
          "--input_path", sparse0,
          "--output_path", sparse0_txt,
          "--output_type", "TXT"])
+
+    try:
+        img_txt = os.path.join(sparse0_txt, "images.txt")
+        n_reg = sum(1 for line in open(img_txt)
+                    if line.strip() and not line.startswith("#") and len(line.split()) >= 10)
+        print(f"COLMAP: {n_reg} imagens registradas (modelo sparse/{best})")
+    except Exception:
+        pass
 
     run([colmap, "image_undistorter",
          "--image_path", images,
