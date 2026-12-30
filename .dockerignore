@@ -1,0 +1,7 @@
+.git
+site/node_modules
+site/dist
+output
+input
+**/__pycache__
+*.pyc

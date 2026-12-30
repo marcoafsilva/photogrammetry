@@ -2,10 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { UploadZone } from './components/UploadZone'
 import { TagsView } from './components/TagsView'
 import { StlViewer } from './components/StlViewer'
-import { formatBytes, uploadVideo, type PipelineStatus } from './lib/api'
+import { formatBytes, fetchStatus, uploadMedia, type BackendStatus, type Check, type PipelineStatus } from './lib/api'
+
+function revoke(url: string | null) {
+  if (url && url.startsWith('blob:')) URL.revokeObjectURL(url)
+}
 
 const STEPS = [
-  { n: 1, label: 'Enviar vídeo' },
+  { n: 1, label: 'Enviar arquivo' },
   { n: 2, label: 'Processar' },
   { n: 3, label: 'Baixar STL' },
 ]
@@ -13,31 +17,44 @@ const STEPS = [
 export default function App() {
   const [tab, setTab] = useState<'scan' | 'tags'>('scan')
   const [file, setFile] = useState<File | null>(null)
-  const [videoUrl, setVideoUrl] = useState<string | null>(null)
+  const [mediaUrl, setMediaUrl] = useState<string | null>(null)
   const [status, setStatus] = useState<PipelineStatus>('idle')
   const [progress, setProgress] = useState(0)
   const [stage, setStage] = useState('')
   const [resultUrl, setResultUrl] = useState<string | null>(null)
+  const [checks, setChecks] = useState<Check[]>([])
+  const [backendStatus, setBackendStatus] = useState<BackendStatus | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const runningRef = useRef(false)
 
   useEffect(() => {
+    let alive = true
+    fetchStatus().then((s) => {
+      if (alive) setBackendStatus(s)
+    })
     return () => {
-      if (videoUrl) URL.revokeObjectURL(videoUrl)
-      if (resultUrl) URL.revokeObjectURL(resultUrl)
+      alive = false
     }
-  }, [videoUrl, resultUrl])
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      revoke(mediaUrl)
+      revoke(resultUrl)
+    }
+  }, [mediaUrl, resultUrl])
 
   function handleFile(next: File) {
     if (runningRef.current) return
-    if (videoUrl) URL.revokeObjectURL(videoUrl)
-    if (resultUrl) URL.revokeObjectURL(resultUrl)
+    revoke(mediaUrl)
+    revoke(resultUrl)
     setFile(next)
-    setVideoUrl(URL.createObjectURL(next))
+    setMediaUrl(URL.createObjectURL(next))
     setStatus('ready')
     setProgress(0)
     setStage('')
     setResultUrl(null)
+    setChecks([])
     setError(null)
   }
 
@@ -48,11 +65,12 @@ export default function App() {
     setStatus('uploading')
     setProgress(0)
     try {
-      const url = await uploadVideo(file, {
+      const res = await uploadMedia(file, {
         onProgress: setProgress,
         onStage: setStage,
       })
-      setResultUrl(url)
+      setResultUrl(res.stlUrl)
+      setChecks(res.checks ?? [])
       setStatus('done')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro inesperado.')
@@ -63,17 +81,19 @@ export default function App() {
   }, [file])
 
   function reset() {
-    if (videoUrl) URL.revokeObjectURL(videoUrl)
-    if (resultUrl) URL.revokeObjectURL(resultUrl)
+    revoke(mediaUrl)
+    revoke(resultUrl)
     setFile(null)
-    setVideoUrl(null)
+    setMediaUrl(null)
     setResultUrl(null)
+    setChecks([])
     setStatus('idle')
     setProgress(0)
     setStage('')
     setError(null)
   }
 
+  const isImage = !!file && file.type.startsWith('image/')
   const stlName = `${(file?.name ?? 'modelo').replace(/\.[^.]+$/, '')}.stl`
   const stepIndex = status === 'idle' || status === 'ready' ? 0 : status === 'done' ? 2 : 1
 
@@ -93,7 +113,7 @@ export default function App() {
           </div>
           <div>
             <h1 className="text-lg font-extrabold tracking-tight text-white">Scan3D</h1>
-            <p className="text-xs text-slate-400">do vídeo ao STL em minutos</p>
+            <p className="text-xs text-slate-400">do vídeo ou foto ao STL</p>
           </div>
         </header>
 
@@ -128,9 +148,44 @@ export default function App() {
             Transforme seu objeto em <span className="text-indigo-400">modelo 3D</span>
           </h2>
           <p className="mt-2 text-sm text-slate-400">
-            Envie o vídeo do objeto filmado sobre o tapete de ArUco e receba o
-            arquivo STL com escala real.
+            Envie um <strong className="text-slate-200">vídeo</strong> (modelo 3D) ou uma{' '}
+            <strong className="text-slate-200">foto</strong> (relevo 2.5D) do objeto sobre o
+            tapete de ArUco e receba o STL com escala real.
           </p>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+            {backendStatus === undefined ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-slate-500">
+                <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+                Verificando backend…
+              </span>
+            ) : backendStatus === null ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/10 px-2.5 py-1 text-rose-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+                Backend offline
+              </span>
+            ) : backendStatus.ok ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  IA ativa · SAM + Depth Anything
+                </span>
+                <span className="rounded-full bg-white/5 px-2.5 py-1 text-slate-400">
+                  {backendStatus.ai.cuda ? 'GPU' : 'CPU'}
+                </span>
+                {!backendStatus.colmap && (
+                  <span className="rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-300">
+                    vídeo indisponível (sem COLMAP)
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                Backend sem IA (modo clássico)
+              </span>
+            )}
+          </div>
 
           <div className="mt-6 mb-6 flex items-center gap-2">
             {STEPS.map((s, i) => (
@@ -164,14 +219,22 @@ export default function App() {
 
           {status === 'idle' && <UploadZone onFile={handleFile} />}
 
-          {status === 'ready' && file && videoUrl && (
+          {status === 'ready' && file && mediaUrl && (
             <div className="space-y-4">
-              <video
-                src={videoUrl}
-                controls
-                playsInline
-                className="aspect-video w-full rounded-2xl bg-black object-contain"
-              />
+              {isImage ? (
+                <img
+                  src={mediaUrl}
+                  alt="pré-visualização"
+                  className="aspect-video w-full rounded-2xl bg-black object-contain"
+                />
+              ) : (
+                <video
+                  src={mediaUrl}
+                  controls
+                  playsInline
+                  className="aspect-video w-full rounded-2xl bg-black object-contain"
+                />
+              )}
               <div className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-white">{file.name}</p>
@@ -220,11 +283,36 @@ export default function App() {
                   </svg>
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-white">Modelo pronto!</p>
-                  <p className="text-xs text-emerald-200/80">{stlName}</p>
+                  <p className="text-sm font-semibold text-white">
+                    {isImage ? 'Relevo pronto!' : 'Modelo pronto!'}
+                  </p>
+                  <p className="text-xs text-emerald-200/80">
+                    {stlName}
+                    {isImage ? ' · relevo 2.5D' : ' · modelo 3D'}
+                  </p>
                 </div>
               </div>
               <StlViewer url={resultUrl} />
+              {checks.length > 0 && (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    Verificações
+                  </p>
+                  <ul className="space-y-1.5">
+                    {checks.map((c, i) => (
+                      <li key={i} className="flex items-center gap-2 text-sm">
+                        <span className={c.ok ? 'text-emerald-400' : 'text-amber-400'}>
+                          {c.ok ? '✓' : '!'}
+                        </span>
+                        <span className="text-slate-300">{c.label}:</span>
+                        <span className={c.ok ? 'text-emerald-200' : 'text-amber-200'}>
+                          {c.value}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <a
                 href={resultUrl}
                 download={stlName}

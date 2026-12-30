@@ -10,7 +10,7 @@ export function UploadZone({ onFile, disabled }: UploadZoneProps) {
   const [dragging, setDragging] = useState(false)
 
   function pickFile(file: File | undefined) {
-    if (file && file.type.startsWith('video/')) {
+    if (file && (file.type.startsWith('video/') || file.type.startsWith('image/'))) {
       onFile(file)
     }
   }
@@ -49,7 +49,7 @@ export function UploadZone({ onFile, disabled }: UploadZoneProps) {
       <input
         ref={inputRef}
         type="file"
-        accept="video/*"
+        accept="image/*,video/*"
         className="hidden"
         onChange={(e) => pickFile(e.target.files?.[0])}
       />
@@ -77,13 +77,13 @@ export function UploadZone({ onFile, disabled }: UploadZoneProps) {
       </div>
 
       <p className="text-base font-semibold text-white">
-        Toque para enviar o vídeo
+        Toque para enviar uma foto ou vídeo
       </p>
       <p className="mt-1 text-sm text-slate-400">
-        ou arraste e solte aqui (MP4, MOV…)
+        ou arraste e solte aqui (MP4, MOV, JPG, PNG…)
       </p>
       <p className="mt-4 text-xs text-slate-500">
-        Filme o objeto girando sobre o tapete de ArUco
+        Vídeo → modelo 3D · Foto → relevo 2.5D
       </p>
     </div>
   )

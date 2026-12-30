@@ -21,6 +21,43 @@ Os marcadores têm tamanho físico conhecido (ex.: 35 mm). Com isso, o pipeline
 sabe a distância exata entre a câmera e o tapete em cada frame, o que dá a
 **escala em metros** ao modelo final.
 
+## Foto única (relevo 2.5D)
+
+Fotogrametria precisa de múltiplos pontos de vista, então **uma foto não gera
+volume real**. Mas dá pra gerar um **relevo 2.5D** (silhueta extrudada) em
+escala métrica:
+
+```bash
+python scripts/07_photo_relief.py foto.jpg
+python scripts/07_photo_relief.py foto.jpg --board-mode layout \
+    --layout-path test_data/layout_ring9.json --thickness-mm 3
+```
+
+O script detecta as tags, estima pose/escala (e o foco a partir da homografia,
+ou use `--focal-px N` / `--camera camera.json`), retifica a foto para a vista de
+cima em escala métrica, segmenta o objeto e gera `output/relief.stl`. Salva
+`output/photo_topdown.png` e `output/photo_mask.png` para conferência.
+
+### IA opcional (SAM + Depth Anything)
+
+Se instalar as dependências de IA, o script usa automaticamente:
+
+- **SAM** para segmentar o objeto (substitui o GrabCut);
+- **Depth Anything V2** para o relevo ter **altura real** (placa em relevo) em
+  vez de extrusão plana.
+
+```bash
+pip install -r requirements-ai.txt   # torch (+CUDA), transformers, pillow
+python scripts/07_photo_relief.py foto.jpg
+```
+
+Flags: `--no-ai` (força o modo clássico), `--flat` (força relevo plano),
+`--relief-height-mm 8`, `--depth-grid-mm 2`, `--invert-depth`,
+`--sam-model`, `--depth-model`. Sem as libs de IA, cai automaticamente no
+método clássico (GrabCut + extrusão).
+
+Serve para peças "chapadas". Para volumes reais, use o fluxo de vídeo (COLMAP).
+
 ## Dois modos: tapete (grade) ou tags livres
 
 - **`grid`** (padrão): um tapete único com os marcadores em grade fixa.
@@ -140,6 +177,9 @@ O resultado fica em `output/model.stl`, em **metros**.
 ```
 config.py               # configurações (tamanho do tapete, pastas, etc.)
 src/aruco.py            # funções compartilhadas de ArUco
+src/relief.py           # geometria do relevo (extrusão / heightmap) + STL
+src/ai.py               # integração opcional de IA (SAM + Depth Anything)
+src/synthetic.py        # utilidades de cenas sintéticas (testes)
 scripts/
   00_generate_layout.py # gera layout livre (layout.json + folha)
   01_generate_board.py  # gera o tapete para impressão
@@ -148,7 +188,41 @@ scripts/
   04_detect_aruco.py    # detecção + pose + máscara
   05_colmap.py          # COLMAP (SfM + denso + malha)
   06_export_stl.py      # escala real + STL
+  07_photo_relief.py    # foto única -> relevo 2.5D (STL)
 ```
+
+## Docker (site + backend com IA)
+
+O `docker-compose.yml` sobe dois serviços (rede interna + Traefik no `scanner3d.homelab`):
+
+- **scanner3d** — frontend React servido por nginx (faz proxy de `/api` → backend).
+- **backend** — FastAPI com Python + OpenCV + **PyTorch/transformers (SAM + Depth Anything)**,
+  instala `requirements.txt`/`requirements-ai.txt` na imagem. Roda o pipeline
+  (`07_photo_relief.py` para foto; `02..06` para vídeo) e devolve o STL + as
+  **verificações** exibidas no site.
+
+```bash
+docker network create dev   # uma vez
+./up.sh                     # detecta GPU NVIDIA e compila com CUDA ou CPU
+```
+
+O `./up.sh` verifica se há **GPU NVIDIA acessível pelo Docker** (driver +
+NVIDIA Container Toolkit):
+- **com GPU**: compila com torch CUDA e usa a GPU (`docker-compose.gpu.yml`);
+- **sem GPU**: compila com torch **CPU** (imagem bem menor, ~1,5 GB).
+
+CUDA **não é obrigatório** — o código já usa a GPU quando disponível e cai no
+CPU sozinho (`torch.cuda.is_available()`); o site mostra GPU/CPU no status.
+O build manual é `docker compose up -d --build` (CPU por padrão); para forçar
+CUDA: `TORCH_INDEX=https://download.pytorch.org/whl/cu124 docker compose -f
+docker-compose.yml -f docker-compose.gpu.yml up -d --build`.
+
+Configuração do backend por variáveis de ambiente (no compose):
+`BOARD_MODE` (`grid`/`layout`) e `LAYOUT_PATH` (ex.: `test_data/layout_ring9.json`).
+
+O site mostra um **status** (IA ativa · SAM + Depth Anything · GPU/CPU) e, ao
+finalizar, as **verificações** do processamento (Segmentação: SAM, Relevo:
+Depth Anything, Tags detectadas, etc.).
 
 ## Limitações / próximos passos
 

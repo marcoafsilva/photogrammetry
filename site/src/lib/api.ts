@@ -13,48 +13,115 @@ export interface UploadHandlers {
   onStage: (stage: string) => void
 }
 
-/**
- * Mude para `false` quando o backend estiver no ar.
- *
- * Backend esperado: `POST /api/upload` (multipart/form-data, campo `video`).
- * Resposta JSON: `{ stlUrl: string }` com o link do STL gerado.
- */
-const DEMO_MODE = true
+export interface Check {
+  label: string
+  value: string
+  ok: boolean
+}
 
-export async function uploadVideo(
+export interface UploadResult {
+  stlUrl: string
+  checks: Check[]
+  kind?: 'image' | 'video'
+}
+
+export interface BackendStatus {
+  ok: boolean
+  ai: { torch: string | null; cuda: boolean; transformers: string | null }
+  colmap: boolean
+  boardMode: string
+  layoutPath: string
+  samModel: string
+  depthModel: string
+}
+
+/**
+ * Em producao (docker) o backend real roda em /api.
+ * Mude para `true` para simular sem backend (desenvolvimento local).
+ */
+const DEMO_MODE: boolean = false
+
+export async function fetchStatus(): Promise<BackendStatus | null> {
+  try {
+    const res = await fetch('/api/status')
+    if (!res.ok) return null
+    return (await res.json()) as BackendStatus
+  } catch {
+    return null
+  }
+}
+
+export async function uploadMedia(
   file: File,
   handlers: UploadHandlers,
-): Promise<string> {
+): Promise<UploadResult> {
   if (DEMO_MODE) {
     return simulatePipeline(file, handlers)
   }
 
   const formData = new FormData()
-  formData.append('video', file)
+  formData.append('file', file)
 
-  const res = await fetch('/api/upload', {
-    method: 'POST',
-    body: formData,
-  })
-
-  if (!res.ok) {
-    throw new Error(`Falha no processamento (HTTP ${res.status})`)
+  // o processamento no servidor e um request unico; simulamos um progresso
+  // que avanca ate ~90% enquanto espera e salta para 100% ao concluir
+  handlers.onStage('Processando no servidor...')
+  let p = 0
+  let timer: number | undefined
+  if (typeof window !== 'undefined') {
+    handlers.onProgress(0)
+    timer = window.setInterval(() => {
+      p = Math.min(90, p + Math.max(0.5, (90 - p) * 0.08))
+      handlers.onProgress(Math.round(p))
+    }, 300)
   }
 
-  const data = (await res.json()) as { stlUrl?: string }
-  if (!data.stlUrl) {
-    throw new Error('Resposta do servidor sem o link do STL.')
-  }
+  try {
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      body: formData,
+    })
 
-  return data.stlUrl
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`
+      try {
+        const body = (await res.json()) as { detail?: string }
+        if (body.detail) detail = body.detail
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail)
+    }
+
+    const data = (await res.json()) as UploadResult
+    if (!data.stlUrl) {
+      throw new Error('Resposta do servidor sem o link do STL.')
+    }
+    handlers.onProgress(100)
+    return data
+  } finally {
+    if (timer !== undefined) window.clearInterval(timer)
+  }
 }
 
-const PROCESSING_STAGES = [
+// ---------------------------------------------------------------------------
+// Modo demo (sem backend) — usado apenas se DEMO_MODE = true
+// ---------------------------------------------------------------------------
+
+const VIDEO_STAGES = [
   'Detectando marcadores ArUco...',
   'Estimando posição da câmera...',
   'Reconstruindo a nuvem de pontos...',
   'Gerando a malha 3D...',
   'Aplicando escala real...',
+  'Exportando STL...',
+]
+
+const PHOTO_STAGES = [
+  'Detectando marcadores ArUco...',
+  'Estimando pose e escala...',
+  'Retificando a imagem...',
+  'Segmentando o objeto...',
+  'Extrudando o relevo...',
   'Exportando STL...',
 ]
 
@@ -65,18 +132,19 @@ function sleep(ms: number): Promise<void> {
 async function simulatePipeline(
   file: File,
   handlers: UploadHandlers,
-): Promise<string> {
-  // 1) Upload (0% -> 40%)
+): Promise<UploadResult> {
+  const isImage = file.type.startsWith('image/')
+  const stages = isImage ? PHOTO_STAGES : VIDEO_STAGES
+
   for (let p = 0; p <= 40; p += 2) {
-    handlers.onStage('Enviando vídeo...')
+    handlers.onStage('Enviando arquivo...')
     handlers.onProgress(p)
     await sleep(40)
   }
 
-  // 2) Processamento (40% -> 100%)
-  const stageSpan = 60 / PROCESSING_STAGES.length
-  for (let i = 0; i < PROCESSING_STAGES.length; i++) {
-    handlers.onStage(PROCESSING_STAGES[i])
+  const stageSpan = 60 / stages.length
+  for (let i = 0; i < stages.length; i++) {
+    handlers.onStage(stages[i])
     const from = 40 + i * stageSpan
     const to = 40 + (i + 1) * stageSpan
     for (let p = from; p <= to; p += 2) {
@@ -89,28 +157,36 @@ async function simulatePipeline(
   handlers.onStage('Concluído!')
   await sleep(400)
 
-  return createDemoStl(file.name)
+  const stlUrl = createDemoStl(file)
+  const checks: Check[] = isImage
+    ? [
+        { label: 'Segmentação', value: 'SAM', ok: true },
+        { label: 'Relevo', value: 'profundidade (Depth Anything)', ok: true },
+      ]
+    : [{ label: 'Reconstrução', value: '3D (COLMAP)', ok: true }]
+  return { stlUrl, checks, kind: isImage ? 'image' : 'video' }
 }
 
-function createDemoStl(_originalName: string): string {
-  const stl = buildCubeStl(0.05)
+function createDemoStl(file: File): string {
+  const isImage = file.type.startsWith('image/')
+  const stl = isImage ? buildBoxStl(0.06, 0.04, 0.003) : buildBoxStl(0.05, 0.05, 0.05)
   const blob = new Blob([stl], { type: 'model/stl' })
   return URL.createObjectURL(blob)
 }
 
-function buildCubeStl(size: number): string {
-  const s = size / 2
+function buildBoxStl(sx: number, sy: number, sz: number): string {
+  const hx = sx / 2, hy = sy / 2, hz = sz / 2
   const v = [
-    [-s, -s, -s], [s, -s, -s], [s, s, -s], [-s, s, -s],
-    [-s, -s, s], [s, -s, s], [s, s, s], [-s, s, s],
+    [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
+    [-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz],
   ]
   const faces = [
-    [0, 2, 1], [0, 3, 2], // baixo
-    [4, 5, 6], [4, 6, 7], // cima
-    [0, 1, 5], [0, 5, 4], // frente
-    [2, 3, 7], [2, 7, 6], // trás
-    [1, 2, 6], [1, 6, 5], // direita
-    [3, 0, 4], [3, 4, 7], // esquerda
+    [0, 2, 1], [0, 3, 2],
+    [4, 5, 6], [4, 6, 7],
+    [0, 1, 5], [0, 5, 4],
+    [2, 3, 7], [2, 7, 6],
+    [1, 2, 6], [1, 6, 5],
+    [3, 0, 4], [3, 4, 7],
   ]
   const lines: string[] = ['solid scan3d']
   for (const [a, b, c] of faces) {

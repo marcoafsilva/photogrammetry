@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     networks:
       - dev
+      - internal
     labels:
       # --- roteamento via Traefik ---
       - "traefik.enable=true"
@@ -27,6 +28,29 @@ services:
       # - "traefik.http.middlewares.scanner3d-redirect.redirectscheme.scheme=https"
       # - "traefik.http.routers.scanner3d-http.middlewares=scanner3d-redirect"
 
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        # CPU por padrao (imagem menor). O script ./up.sh detecta a GPU e
+        # troca automaticamente para CUDA (ver docker-compose.gpu.yml).
+        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
+    image: scanner3d-backend:latest
+    restart: unless-stopped
+    networks:
+      - internal
+    environment:
+      # modo das tags: "grid" (tapete 5x7) ou "layout" (tags livres)
+      - BOARD_MODE=layout
+      - LAYOUT_PATH=test_data/layout_ring9.json
+      # modelos: sobrescreva se quiser
+      # - SAM_MODEL=facebook/sam-vit-base
+      # - DEPTH_MODEL=depth-anything/Depth-Anything-V2-Small-hf
+    # GPU: use o override docker-compose.gpu.yml (o ./up.sh faz isso sozinho)
+
 networks:
   dev:
     external: true
+  internal:
+    driver: bridge

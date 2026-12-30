@@ -3,8 +3,9 @@
 Pre-requisito: COLMAP instalado e no PATH (ou passe --colmap com o caminho).
 Use COLMAP 3.7 ou superior (o comando poisson_mesher precisa disso).
 
-Uso:
-    python scripts/05_colmap.py [--colmap caminho/COLMAP.bat] [--cpu]
+A extracao de features roda em CPU por padrao (funciona no colmap do apt/sem
+CUDA). A reconstrucao densa (patch_match_stereo) precisa de COLMAP com CUDA +
+GPU — se nao houver, os passos esparsos rodam e avisamos no final.
 """
 
 import argparse
@@ -27,18 +28,42 @@ def find_colmap():
     return None
 
 
-def run(cmd, cwd=None):
+def gpu_available():
+    if not shutil.which("nvidia-smi"):
+        return False
+    try:
+        return subprocess.run(["nvidia-smi", "-L"], capture_output=True).returncode == 0
+    except Exception:
+        return False
+
+
+def colmap_has_cuda(colmap):
+    if os.name == "nt":
+        return True  # builds pre-compiladas do Windows tem CUDA
+    try:
+        out = subprocess.run(["ldd", colmap], capture_output=True, text=True).stdout
+        return "cuda" in out.lower()
+    except Exception:
+        return False
+
+
+def run(cmd, cwd=None, check=True):
     print(">", " ".join(cmd))
-    res = subprocess.run(cmd, cwd=cwd)
-    if res.returncode != 0:
+    env = os.environ.copy()
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
+    res = subprocess.run(cmd, cwd=cwd, env=env)
+    if check and res.returncode != 0:
         print(f"Erro ao executar: {' '.join(cmd)}")
         sys.exit(res.returncode)
+    return res.returncode
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--colmap", default=None, help="caminho do executavel COLMAP")
-    ap.add_argument("--cpu", action="store_true", help="desligar GPU (SIFT na CPU)")
+    ap.add_argument("--cpu", action="store_true", help="forcar CPU")
+    ap.add_argument("--gpu", action="store_true", help="forcar GPU (COLMAP com CUDA)")
     args = ap.parse_args()
 
     colmap = args.colmap or find_colmap()
@@ -59,18 +84,27 @@ def main():
     sparse = p["colmap_sparse"]
     dense = p["colmap_dense"]
 
-    use_gpu = "0" if args.cpu else "1"
+    if args.gpu:
+        use_gpu_bool = True
+    elif args.cpu:
+        use_gpu_bool = False
+    else:
+        use_gpu_bool = gpu_available() and colmap_has_cuda(colmap)
+    use_gpu = "1" if use_gpu_bool else "0"
 
     print(f"Usando COLMAP: {colmap}")
     print(f"Imagens de entrada: {images}")
+    print(f"SIFT na GPU: {use_gpu_bool}")
 
     run([colmap, "feature_extractor",
          "--database_path", db,
          "--image_path", images,
          "--ImageReader.camera_model", "OPENCV",
-         f"--SiftExtraction.use_gpu", use_gpu])
+         "--SiftExtraction.use_gpu", use_gpu])
 
-    run([colmap, "exhaustive_matcher", "--database_path", db])
+    run([colmap, "exhaustive_matcher",
+         "--database_path", db,
+         "--SiftMatching.use_gpu", use_gpu])
 
     run([colmap, "mapper",
          "--database_path", db,
@@ -93,10 +127,16 @@ def main():
          "--output_path", dense,
          "--output_type", "COLMAP"])
 
-    run([colmap, "patch_match_stereo",
-         "--workspace_path", dense,
-         "--workspace_format", "COLMAP",
-         "--PatchMatchStereo.geom_consistency", "true"])
+    rc = run([colmap, "patch_match_stereo",
+              "--workspace_path", dense,
+              "--workspace_format", "COLMAP",
+              "--PatchMatchStereo.geom_consistency", "true"], check=False)
+    if rc != 0:
+        print("AVISO: a reconstrucao densa (patch_match_stereo) falhou.")
+        if not use_gpu_bool:
+            print("       Ela precisa de COLMAP compilado com CUDA + GPU. O colmap do")
+            print("       apt (Debian) e CPU-only. O modelo esparso (sparse/0) foi gerado.")
+        sys.exit(2)
 
     run([colmap, "stereo_fusion",
          "--workspace_path", dense,
