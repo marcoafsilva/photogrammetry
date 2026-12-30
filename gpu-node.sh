@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Sobe o backend GPU como container (Docker ou Podman), SEM instalar nada no host.
-# Uso: ./gpu-node.sh
+# Uso: ./gpu-node.sh [--prune] [--no-build]
+#   --prune     limpa imagens/camadas orfas antes (libera espaco, mas perde cache)
+#   --no-build  nao recompila a imagem (so recria o container)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -13,6 +15,15 @@ else
   exit 1
 fi
 
+PRUNE=0
+BUILD=1
+for arg in "$@"; do
+  case "$arg" in
+    --prune) PRUNE=1 ;;
+    --no-build) BUILD=0 ;;
+  esac
+done
+
 IMAGE=scanner3d-backend-gpu:latest
 NAME=scanner3d-backend
 PORT="${PORT:-8000}"
@@ -24,18 +35,20 @@ echo ">> container engine: $ENGINE"
 mkdir -p "$CACHE_DIR"
 echo ">> cache de modelos (no host): $CACHE_DIR"
 
-# 1) libera espaco de builds falhos/camadas orfas
-echo ">> limpando espaco de builds anteriores..."
+if [ "$PRUNE" = "1" ]; then
+  echo ">> limpando imagens/camadas orfas (vai perder cache de build)..."
+  "$ENGINE" container prune -f >/dev/null 2>&1 || true
+  "$ENGINE" image prune -f >/dev/null 2>&1 || true
+  df -h "$(dirname "$CACHE_DIR")" 2>/dev/null | tail -1 || true
+fi
+
+if [ "$BUILD" = "1" ]; then
+  echo ">> build da imagem GPU (COLMAP CUDA + torch CUDA + TripoSR)"
+  "$ENGINE" build -t "$IMAGE" -f backend/Dockerfile.gpu .
+fi
+
 "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-"$ENGINE" container prune -f >/dev/null 2>&1 || true
-"$ENGINE" image prune -f >/dev/null 2>&1 || true
-df -h "$(dirname "$CACHE_DIR")" 2>/dev/null | tail -1 || true
 
-# 2) build (modelos de IA NAO entram na imagem; ficam no cache do host)
-echo ">> build da imagem GPU (COLMAP CUDA + torch CUDA + TripoSR)"
-"$ENGINE" build -t "$IMAGE" -f backend/Dockerfile.gpu .
-
-# 3) run (GPU + cache de modelos montado)
 if [ "$ENGINE" = "docker" ]; then
   GPU_ARGS="--gpus all"
 else
@@ -59,3 +72,4 @@ echo ">> checando GPU dentro do container:"
 
 echo "Pronto: http://localhost:${PORT}"
 echo "O 1o processamento baixa os modelos de IA para $CACHE_DIR (~2,5 GB)."
+echo "Dica: so use '--prune' se faltar espaco; '--no-build' recria o container sem recompilar."
