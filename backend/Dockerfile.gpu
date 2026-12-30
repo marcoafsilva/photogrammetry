@@ -2,7 +2,7 @@
 # PyTorch CUDA + modelos de IA. Build pesado (~30-40 min) e imagem grande.
 # No Bazzite: podman compose -f docker-compose.gpu-node.yml up -d --build
 
-FROM nvidia/cuda:12.4.1-devel-ubuntu22.04
+FROM docker.io/nvidia/cuda:12.4.1-devel-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
