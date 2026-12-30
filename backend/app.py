@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -140,9 +141,11 @@ def _new_job(kind, dense=True):
         "steps": [{"label": s, "state": "pending"} for s in steps],
         "detail": "",
         "progress": 0,
+        "stepProgress": 0,
         "stlUrl": None,
         "checks": [],
         "error": None,
+        "_phase": None,
     }
 
 
@@ -157,8 +160,37 @@ def _set_step(job, index, detail=None):
             else:
                 st["state"] = "pending"
         job["progress"] = int(100 * index / max(1, total))
+        job["stepProgress"] = 0
+        job["_phase"] = None
         if detail is not None:
             job["detail"] = detail
+
+
+def _set_phase(job, step, base, weight, tau, detail=None):
+    with JOBS_LOCK:
+        job["_phase"] = {
+            "step": step, "base": base, "w": weight, "tau": tau,
+            "frac": 0.0, "started": time.time(),
+        }
+        total = len(job["steps"])
+        for i, st in enumerate(job["steps"]):
+            if i < step:
+                st["state"] = "done"
+            elif i == step:
+                st["state"] = "active"
+            else:
+                st["state"] = "pending"
+        job["stepProgress"] = int(round(base * 100))
+        job["progress"] = int(round(100.0 * (step + base) / max(1, total)))
+        if detail is not None:
+            job["detail"] = detail
+
+
+def _set_phase_frac(job, frac):
+    with JOBS_LOCK:
+        ph = job.get("_phase")
+        if ph:
+            ph["frac"] = max(float(ph.get("frac", 0.0)), min(0.98, float(frac)))
 
 
 def _complete(job, stl_url, checks):
@@ -166,10 +198,12 @@ def _complete(job, stl_url, checks):
         for st in job["steps"]:
             st["state"] = "done"
         job["progress"] = 100
+        job["stepProgress"] = 100
         job["status"] = "done"
         job["stlUrl"] = stl_url
         job["checks"] = checks
         job["detail"] = ""
+        job["_phase"] = None
 
 
 def _fail(job, message):
@@ -179,6 +213,7 @@ def _fail(job, message):
                 st["state"] = "error"
         job["status"] = "error"
         job["error"] = message
+        job["_phase"] = None
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +369,8 @@ def _video_worker(job, in_path):
             if rc != 0:
                 _fail(job, f"Falha ao extrair frames: {out[-800:]}")
                 return
+            m = re.search(r"(\d+) frames salvos", out)
+            n_frames = int(m.group(1)) if m else 0
 
             _set_step(job, 1)
             rc, out = _run_stream(["scripts/03_calibrate.py",
@@ -383,17 +420,50 @@ def _video_worker(job, in_path):
 
             _set_step(job, 3)
 
+            # sub-etapas do COLMAP: (palavra-chave, step, base, peso, tau_seg)
+            COLMAP_PHASES = [
+                ("feature_extractor", 3, 0.00, 0.15, 8.0),
+                ("exhaustive_matcher", 3, 0.15, 0.30, 8.0),
+                ("mapper", 3, 0.45, 0.40, 20.0),
+                ("model_converter", 3, 0.85, 0.08, 5.0),
+                ("image_undistorter", 3, 0.93, 0.07, 8.0),
+                ("patch_match_stereo", 4, 0.00, 0.80, 45.0),
+                ("stereo_fusion", 4, 0.80, 0.20, 15.0),
+                ("poisson_mesher", 5, 0.00, 1.00, 15.0),
+            ]
+            cur = {"kw": None}
+            cnt = {"n": 0}
+
             def on_colmap(line):
                 if line.startswith(">"):
                     low = line.lower()
                     txt = line.strip()
-                    if "poisson_mesher" in low:
-                        _set_step(job, 5, txt)
-                    elif "patch_match_stereo" in low or "stereo_fusion" in low:
-                        _set_step(job, 4, txt)
-                    elif any(k in low for k in ("feature_extractor", "matcher", "mapper",
-                                                "model_converter", "image_undistorter")):
-                        _set_step(job, 3, txt)
+                    for kw, step, base, w, tau in COLMAP_PHASES:
+                        if kw in low:
+                            cur["kw"] = kw
+                            cnt["n"] = 0
+                            _set_phase(job, step, base, w, tau, txt)
+                            return
+                    return
+                kw = cur["kw"]
+                if kw == "exhaustive_matcher":
+                    mm = re.search(r"Matching block \[(\d+)/(\d+), (\d+)/(\d+)\]", line)
+                    if mm:
+                        a, A, b, B = map(int, mm.groups())
+                        _set_phase_frac(job, ((a - 1) * B + b) / max(1, A * B))
+                elif kw == "mapper":
+                    if "Registering image" in line:
+                        cnt["n"] += 1
+                        if n_frames:
+                            _set_phase_frac(job, min(0.95, cnt["n"] / n_frames))
+                elif kw == "stereo_fusion":
+                    if "Fusing" in line and n_frames:
+                        cnt["n"] += 1
+                        _set_phase_frac(job, min(0.95, cnt["n"] / n_frames))
+                elif kw in ("feature_extractor", "image_undistorter", "patch_match_stereo"):
+                    mm = re.search(r"\[(\d+)/(\d+)\]", line)
+                    if mm:
+                        _set_phase_frac(job, int(mm.group(1)) / max(1, int(mm.group(2))))
 
             rc, out = _run_stream(["scripts/05_colmap.py"], on_colmap)
             log += out
@@ -468,7 +538,19 @@ def job_status(job_id: str):
         job = JOBS.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job nao encontrado.")
-        return copy.deepcopy(job)
+        out = copy.deepcopy(job)
+    if out.get("status") == "running" and out.get("_phase"):
+        ph = out["_phase"]
+        elapsed = max(0.0, time.time() - float(ph.get("started", time.time())))
+        tau = float(ph.get("tau", 30.0)) or 30.0
+        frac = max(float(ph.get("frac", 0.0)), 1.0 - math.exp(-elapsed / tau))
+        frac = min(0.98, frac)
+        sub = float(ph.get("base", 0.0)) + float(ph.get("w", 0.0)) * frac
+        total = max(1, len(out.get("steps", [])))
+        out["stepProgress"] = int(round(max(0.0, min(1.0, sub)) * 100))
+        out["progress"] = int(round(100.0 * (float(ph.get("step", 0)) + sub) / total))
+    out.pop("_phase", None)
+    return out
 
 
 @app.get("/api/result/{name}")

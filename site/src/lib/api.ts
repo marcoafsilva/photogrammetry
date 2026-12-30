@@ -19,7 +19,7 @@ export interface UploadHandlers {
   /** etapa atual (texto amigável) */
   onStage: (stage: string) => void
   /** lista de etapas + detalhe (opcional) */
-  onSteps?: (steps: JobStep[], detail: string) => void
+  onSteps?: (steps: JobStep[], detail: string, stepProgress?: number) => void
 }
 
 export interface Check {
@@ -64,6 +64,7 @@ interface JobState {
   steps: JobStep[]
   detail?: string
   progress: number
+  stepProgress?: number
   stlUrl?: string | null
   checks?: Check[]
   error?: string | null
@@ -124,7 +125,7 @@ export async function uploadMedia(
     const job = (await r.json()) as JobState
 
     handlers.onProgress(job.progress ?? 0)
-    handlers.onSteps?.(job.steps ?? [], job.detail ?? '')
+    handlers.onSteps?.(job.steps ?? [], job.detail ?? '', job.stepProgress ?? 0)
     const active = job.steps?.find((s) => s.state === 'active')
     if (active) handlers.onStage(active.label)
 

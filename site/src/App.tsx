@@ -47,6 +47,7 @@ export default function App() {
   const [resultUrl, setResultUrl] = useState<string | null>(null)
   const [checks, setChecks] = useState<Check[]>([])
   const [steps, setSteps] = useState<JobStep[]>([])
+  const [stepProgress, setStepProgress] = useState(0)
   const [detail, setDetail] = useState('')
   const [backendStatus, setBackendStatus] = useState<BackendStatus | null | undefined>(undefined)
   const [waking, setWaking] = useState(false)
@@ -107,6 +108,7 @@ export default function App() {
     setResultUrl(null)
     setChecks([])
     setSteps([])
+    setStepProgress(0)
     setDetail('')
     setError(null)
   }
@@ -118,14 +120,16 @@ export default function App() {
     setStatus('uploading')
     setProgress(0)
     setSteps([])
+    setStepProgress(0)
     setDetail('')
     try {
       const res = await uploadMedia(file, {
         onProgress: setProgress,
         onStage: setStage,
-        onSteps: (s, d) => {
+        onSteps: (s, d, p) => {
           setSteps(s)
           setDetail(d)
+          setStepProgress(p ?? 0)
         },
       })
       setResultUrl(res.stlUrl)
@@ -147,6 +151,7 @@ export default function App() {
     setResultUrl(null)
     setChecks([])
     setSteps([])
+    setStepProgress(0)
     setDetail('')
     setStatus('idle')
     setProgress(0)
@@ -363,6 +368,7 @@ export default function App() {
                         }
                       >
                         {s.label}
+                        {s.state === 'active' && stepProgress > 0 ? ` — ${stepProgress}%` : ''}
                       </span>
                     </li>
                   ))}
