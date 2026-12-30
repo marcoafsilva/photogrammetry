@@ -376,6 +376,10 @@ def _single3d_worker(job, in_path):
                 _fail(job, f"Falha no 3D IA e no relevo: {out2[-800:]}")
                 return
             checks = [{"label": "Modo", "value": "relevo 2.5D (fallback)", "ok": True}]
+            err_lines = [ln.strip() for ln in out.strip().splitlines() if ln.strip()]
+            err = err_lines[-1] if err_lines else f"rc={rc}"
+            checks.append({"label": "3D (IA)", "value": f"falhou: {err[:140]}", "ok": False})
+            print("08_photo_to_3d falhou:", out[-1500:])
             checks += _photo_checks(out2)
             _complete(job, f"/api/result/{stl.name}", checks)
         except Exception as e:  # noqa: BLE001
