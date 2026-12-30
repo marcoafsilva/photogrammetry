@@ -1,7 +1,7 @@
 # Bazzite (Podman): backend GPU com COLMAP CUDA + torch CUDA.
-# Rodar no Bazzite:
+# Recomendado (nao precisa de compose): ./gpu-node.sh
+# Se tiver podman-compose/plugin:
 #   podman compose -f docker-compose.gpu-node.yml up -d --build
-# (ou: podman-compose -f docker-compose.gpu-node.yml up -d --build)
 services:
   backend:
     build:

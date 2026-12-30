@@ -221,10 +221,18 @@ docker compose up -d --build
 ### 2) Bazzite (Podman)
 
 ```bash
+./gpu-node.sh
+```
+
+Usa `podman build` + `podman run` direto (não precisa de compose). Equivalente com compose, se você tiver `podman-compose`/plugin de compose:
+
+```bash
 podman compose -f docker-compose.gpu-node.yml up -d --build
 ```
 
 O primeiro build compila o COLMAP com CUDA (~30–40 min) e gera uma imagem grande.
+Para o container continuar rodando após logout (rootless), rode uma vez:
+`loginctl enable-linger $USER`.
 
 O site mostra **GPU (Bazzite) offline** + botão **Ligar (Wake-on-LAN)** quando o
 Bazzite está desligado; ao ligar, mostra **IA ativa · GPU · vídeo: 3D (GPU)**.
