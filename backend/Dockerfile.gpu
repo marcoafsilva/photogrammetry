@@ -43,7 +43,7 @@ RUN python3 -m pip install --no-cache-dir \
         -r backend/requirements.txt \
         -r requirements-ai.txt \
         omegaconf einops jaxtyping rembg onnxruntime \
-        scikit-build-core ninja pybind11
+        scikit-build-core ninja pybind11 cmake
 
 # torchmcubes precisa compilar contra o torch instalado (sem build isolation)
 RUN python3 -m pip install --no-cache-dir --no-build-isolation \
