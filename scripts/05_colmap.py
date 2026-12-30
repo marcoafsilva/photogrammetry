@@ -79,10 +79,12 @@ def main():
         print(f"Nenhuma imagem em {images}. Rode os scripts 02 e 04 antes.")
         sys.exit(1)
 
-    os.makedirs(p["colmap_dense"], exist_ok=True)
     db = p["colmap_database"]
     sparse = p["colmap_sparse"]
     dense = p["colmap_dense"]
+    os.makedirs(dense, exist_ok=True)
+    os.makedirs(sparse, exist_ok=True)
+    os.makedirs(os.path.dirname(db), exist_ok=True)
 
     if args.gpu:
         use_gpu_bool = True
@@ -116,9 +118,11 @@ def main():
         print("O mapper nao gerou um modelo (sparse/0). Verifique as imagens.")
         sys.exit(1)
 
+    sparse0_txt = os.path.join(sparse, "0_txt")
+    os.makedirs(sparse0_txt, exist_ok=True)
     run([colmap, "model_converter",
          "--input_path", sparse0,
-         "--output_path", os.path.join(sparse, "0_txt"),
+         "--output_path", sparse0_txt,
          "--output_type", "TXT"])
 
     run([colmap, "image_undistorter",
