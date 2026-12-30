@@ -27,7 +27,8 @@ echo ">> container engine: $ENGINE"
 if [ "$ENGINE" = "docker" ]; then
   GPU_ARGS="--gpus all"
 else
-  GPU_ARGS="--device nvidia.com/gpu=all"
+  # Bazzite: CDI + SELinux pode bloquear acesso aos /dev/nvidia* (rootless)
+  GPU_ARGS="--device nvidia.com/gpu=all --security-opt label=disable"
 fi
 
 echo ">> subindo container com GPU"
@@ -37,5 +38,8 @@ echo ">> subindo container com GPU"
   -e "BOARD_MODE=${BOARD_MODE}" \
   -e "LAYOUT_PATH=${LAYOUT_PATH}" \
   "$IMAGE"
+
+echo ">> checando GPU dentro do container:"
+"$ENGINE" exec "$NAME" python3 -c "import sys; sys.path.insert(0,'/app'); from backend import app; print('gpu=', app._gpu_available(), 'colmap_cuda=', app._colmap_has_cuda(), 'dense=', app._dense_available())" || true
 
 echo "Backend GPU rodando em http://localhost:${PORT}"
