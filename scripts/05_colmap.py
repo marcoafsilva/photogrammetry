@@ -10,6 +10,7 @@ GPU — se nao houver, os passos esparsos rodam e avisamos no final.
 
 import argparse
 import glob
+import json
 import os
 import shutil
 import subprocess
@@ -100,11 +101,32 @@ def main():
     print(f"Imagens de entrada: {images}")
     print(f"SIFT na GPU: {use_gpu_bool}")
 
-    run([colmap, "feature_extractor",
-         "--database_path", db,
-         "--image_path", images,
-         "--ImageReader.camera_model", "OPENCV",
-         "--SiftExtraction.use_gpu", use_gpu])
+    feat_cmd = [
+        colmap, "feature_extractor",
+        "--database_path", db,
+        "--image_path", images,
+        "--ImageReader.camera_model", "OPENCV",
+        "--ImageReader.single_camera", "1",
+        "--SiftExtraction.use_gpu", use_gpu,
+    ]
+    cam_json = p.get("camera_json")
+    if cam_json and os.path.exists(cam_json):
+        try:
+            cam = json.load(open(cam_json))
+            K = cam["camera_matrix"]
+            d = cam.get("dist_coeffs", [0, 0, 0, 0, 0])
+            dflat = ([float(v) for row in d for v in row]
+                     if d and isinstance(d[0], list) else [float(v) for v in d])
+            while len(dflat) < 5:
+                dflat.append(0.0)
+            params = [K[0][0], K[1][1], K[0][2], K[1][2],
+                      dflat[0], dflat[1], dflat[2], dflat[3]]
+            feat_cmd += ["--ImageReader.camera_params",
+                         ",".join(f"{float(v):.6f}" for v in params)]
+            print("Intrinsecos: usando camera.json (calibracao ArUco)")
+        except Exception as e:
+            print(f"AVISO: nao usei camera.json no COLMAP: {e}")
+    run(feat_cmd)
 
     run([colmap, "exhaustive_matcher",
          "--database_path", db,

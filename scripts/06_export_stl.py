@@ -117,9 +117,14 @@ def main():
     if isinstance(mesh, trimesh.Scene):
         geoms = [g for g in mesh.geometry.values() if isinstance(g, trimesh.Trimesh)]
         if not geoms:
-            print("A malha carregada nao tem geometria.")
+            kinds = sorted({type(g).__name__ for g in mesh.geometry.values()})
+            print(f"A malha nao tem superficie (geometrias: {kinds or 'vazia'}).")
+            print("Provavelmente a reconstrucao densa gerou pouca/nada de nuvem.")
             sys.exit(1)
         mesh = trimesh.util.concatenate(geoms)
+    if not hasattr(mesh, "faces") or len(mesh.faces) == 0:
+        print("A malha nao tem faces (reconstrucao densa vazia).")
+        sys.exit(1)
     mesh.apply_scale(scale)
     mesh.apply_translation(-mesh.centroid)  # centraliza na origem
 
