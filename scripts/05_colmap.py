@@ -111,8 +111,6 @@ def main():
         "--ImageReader.single_camera", "1",
         "--SiftExtraction.use_gpu", use_gpu,
     ]
-    if args.max_image_size and args.max_image_size > 0:
-        feat_cmd += ["--SiftExtraction.max_image_size", str(args.max_image_size)]
     cam_json = p.get("camera_json")
     if cam_json and os.path.exists(cam_json):
         try:
