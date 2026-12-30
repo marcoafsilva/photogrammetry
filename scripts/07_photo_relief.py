@@ -28,7 +28,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
-from src.aruco import load_layout, make_detector
+from src.aruco import load_layout, make_detector, detect_layout_auto, build_board_from_layout
 from src.relief import extrude_polygon, build_relief_plaque, write_binary_stl
 
 
@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--out", default="output/relief.stl")
     ap.add_argument("--debug-dir", default="output")
     ap.add_argument("--no-ai", action="store_true", help="nao usar SAM/Depth (modo classico)")
+    ap.add_argument("--no-auto-layout", action="store_true",
+                    help="nao tentar inferir o layout do grid automaticamente")
     ap.add_argument("--flat", action="store_true", help="forcar relevo plano (extrusao)")
     ap.add_argument("--relief-height-mm", type=float, default=8.0)
     ap.add_argument("--depth-grid-mm", type=float, default=2.0)
@@ -96,11 +98,38 @@ def main():
 
     board, dict_name = load_layout(args.board_mode, config.BOARD, args.layout_path)
     det = make_detector({"dictionary": dict_name})
+    print("STEP:Detectando tags ArUco", flush=True)
     corners, ids, _ = det.detectMarkers(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     if ids is None or len(ids) < 4:
         print("Preciso de pelo menos 4 tags detectadas.")
         sys.exit(1)
     print(f"Tags detectadas: {len(ids)}")
+    if not args.no_auto_layout:
+        focal = args.focal_px
+        if args.camera:
+            try:
+                focal = json.load(open(args.camera))["camera_matrix"][0][0]
+            except Exception:
+                pass
+        try:
+            auto_layout, info = detect_layout_auto(
+                corners, ids, config.BOARD["marker_length_m"], dict_name,
+                image_size=(W_img, H_img), focal_px=focal)
+            if auto_layout is not None:
+                board = build_board_from_layout(auto_layout)
+                t = info.get("type")
+                if t == "grid":
+                    print(f"Layout: auto grid {info['cols']}x{info['rows']} "
+                          f"(ids 0..{info['markers'] - 1}, pitch {info['pitch_ratio']:.2f})",
+                          flush=True)
+                elif t == "ring":
+                    print(f"Layout: auto anel {info['count']} tags "
+                          f"(R={info['radius_m'] * 1000:.0f}mm)", flush=True)
+                else:
+                    print(f"Layout: auto livre {info['count']} tags "
+                          f"(coplanares, residuo {info['plane_residual_mm']:.1f}mm)", flush=True)
+        except Exception as e:
+            print(f"AVISO: auto-layout falhou: {e}")
     obj_pts, img_pts = board.matchImagePoints([np.float32(c) for c in corners], ids)
     if obj_pts is None or len(obj_pts) < 4:
         print("Nao consegui casar os pontos das tags.")
@@ -113,6 +142,7 @@ def main():
         print("Nao consegui calcular a homografia das tags.")
         sys.exit(1)
 
+    print("STEP:Estimando pose e escala", flush=True)
     if args.camera:
         cam = json.load(open(args.camera))
         K = np.array(cam["camera_matrix"], dtype=np.float64)
@@ -139,6 +169,7 @@ def main():
     cam_center = (-cv2.Rodrigues(rvec)[0].T @ tvec).ravel()
     print(f"Pose (centro da camera, m): [{cam_center[0]:.3f}, {cam_center[1]:.3f}, {cam_center[2]:.3f}]")
 
+    print("STEP:Retificando imagem", flush=True)
     # --- retificacao para vista de cima (escala metrica) ---
     all_obj = obj_pts.reshape(-1, 3)
     xmin = float(all_obj[:, 0].min()) - 0.02
@@ -164,6 +195,7 @@ def main():
     rx1 = int(round(bx1 - shrink)); ry1 = int(round(by1 - shrink))
     rect = (max(0, rx0), max(0, ry0), max(1, rx1 - rx0), max(1, ry1 - ry0))
 
+    print("STEP:Segmentando objeto", flush=True)
     use_ai = (not args.no_ai) and ai_available()
     mask_bool = None
     seg_mode = "GrabCut"
@@ -207,6 +239,7 @@ def main():
     print(f"Segmentacao: {seg_mode} | contorno {len(contour)} pts | bbox {base_bw:.1f} x {base_bh:.1f} mm")
 
     # --- relevo ---
+    print("STEP:Gerando relevo", flush=True)
     used_depth = False
     if use_ai and not args.flat:
         try:
@@ -219,6 +252,7 @@ def main():
                 grid_m=args.depth_grid_mm / 1000.0,
                 invert=args.invert_depth,
             )
+            print("STEP:Exportando STL", flush=True)
             write_binary_stl(args.out, tris)
             used_depth = True
             print(f"Relevo por profundidade (Depth Anything) salvo em {args.out} ({len(tris)} triangulos)")
@@ -230,6 +264,7 @@ def main():
         approx = cv2.approxPolyDP(contour, eps, True).reshape(-1, 2)
         poly = [((float(u) / ppm + xmin), (float(v) / ppm + ymin)) for u, v in approx]
         tris = extrude_polygon(poly, args.thickness_mm / 1000.0)
+        print("STEP:Exportando STL", flush=True)
         write_binary_stl(args.out, tris)
         print(f"Relevo plano salvo em {args.out} ({len(tris)} triangulos)")
 

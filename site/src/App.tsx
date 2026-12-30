@@ -2,10 +2,33 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { UploadZone } from './components/UploadZone'
 import { TagsView } from './components/TagsView'
 import { StlViewer } from './components/StlViewer'
-import { formatBytes, fetchStatus, uploadMedia, type BackendStatus, type Check, type PipelineStatus } from './lib/api'
+import { formatBytes, fetchStatus, uploadMedia, type BackendStatus, type Check, type JobStep, type PipelineStatus } from './lib/api'
 
 function revoke(url: string | null) {
   if (url && url.startsWith('blob:')) URL.revokeObjectURL(url)
+}
+
+function StepIcon({ state }: { state: JobStep['state'] }) {
+  if (state === 'done') {
+    return (
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-[10px] font-bold text-white">
+        ✓
+      </span>
+    )
+  }
+  if (state === 'active') {
+    return (
+      <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
+    )
+  }
+  if (state === 'error') {
+    return (
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
+        !
+      </span>
+    )
+  }
+  return <span className="h-4 w-4 shrink-0 rounded-full border border-white/20" />
 }
 
 const STEPS = [
@@ -23,6 +46,8 @@ export default function App() {
   const [stage, setStage] = useState('')
   const [resultUrl, setResultUrl] = useState<string | null>(null)
   const [checks, setChecks] = useState<Check[]>([])
+  const [steps, setSteps] = useState<JobStep[]>([])
+  const [detail, setDetail] = useState('')
   const [backendStatus, setBackendStatus] = useState<BackendStatus | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const runningRef = useRef(false)
@@ -55,6 +80,8 @@ export default function App() {
     setStage('')
     setResultUrl(null)
     setChecks([])
+    setSteps([])
+    setDetail('')
     setError(null)
   }
 
@@ -64,10 +91,16 @@ export default function App() {
     setError(null)
     setStatus('uploading')
     setProgress(0)
+    setSteps([])
+    setDetail('')
     try {
       const res = await uploadMedia(file, {
         onProgress: setProgress,
         onStage: setStage,
+        onSteps: (s, d) => {
+          setSteps(s)
+          setDetail(d)
+        },
       })
       setResultUrl(res.stlUrl)
       setChecks(res.checks ?? [])
@@ -87,6 +120,8 @@ export default function App() {
     setMediaUrl(null)
     setResultUrl(null)
     setChecks([])
+    setSteps([])
+    setDetail('')
     setStatus('idle')
     setProgress(0)
     setStage('')
@@ -173,11 +208,9 @@ export default function App() {
                 <span className="rounded-full bg-white/5 px-2.5 py-1 text-slate-400">
                   {backendStatus.ai.cuda ? 'GPU' : 'CPU'}
                 </span>
-                {!backendStatus.colmap && (
-                  <span className="rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-300">
-                    vídeo indisponível (sem COLMAP)
-                  </span>
-                )}
+                <span className="rounded-full bg-white/5 px-2.5 py-1 text-slate-400">
+                  vídeo: {backendStatus.dense ? '3D (GPU)' : 'relevo 2.5D (CPU)'}
+                </span>
               </>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-300">
@@ -260,7 +293,7 @@ export default function App() {
             <div className="space-y-4">
               <div className="rounded-2xl bg-white/[0.03] p-5">
                 <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-white">{stage}</p>
+                  <p className="text-sm font-semibold text-white">{stage || 'Processando...'}</p>
                   <p className="text-sm font-bold text-indigo-300">{Math.round(progress)}%</p>
                 </div>
                 <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
@@ -269,8 +302,33 @@ export default function App() {
                     style={{ width: `${progress}%` }}
                   />
                 </div>
+                {detail && (
+                  <p className="mt-2 truncate text-xs text-slate-500">{detail}</p>
+                )}
               </div>
-              <div className="shimmer h-28 rounded-2xl" />
+              {steps.length > 0 && (
+                <ul className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+                  {steps.map((s, i) => (
+                    <li key={i} className="flex items-center gap-2.5 text-sm">
+                      <StepIcon state={s.state} />
+                      <span
+                        className={
+                          s.state === 'active'
+                            ? 'font-medium text-white'
+                            : s.state === 'done'
+                              ? 'text-slate-300'
+                              : s.state === 'error'
+                                ? 'text-rose-300'
+                                : 'text-slate-500'
+                        }
+                      >
+                        {s.label}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="shimmer h-20 rounded-2xl" />
             </div>
           )}
 

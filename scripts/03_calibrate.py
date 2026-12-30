@@ -22,7 +22,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
-from src.aruco import load_layout, make_detector
+from src.aruco import load_layout, make_detector, detect_layout_auto, build_board_from_layout
 
 
 def main():
@@ -32,6 +32,7 @@ def main():
                     help="minimo de marcadores por frame para aproveitar o frame")
     ap.add_argument("--board-mode", choices=["grid", "layout"], default=config.BOARD_MODE)
     ap.add_argument("--layout-path", default=config.LAYOUT_PATH)
+    ap.add_argument("--no-auto-layout", action="store_true")
     args = ap.parse_args()
 
     frames = sorted(glob.glob(os.path.join(args.frames_dir, "*.jpg"))) + \
@@ -60,6 +61,18 @@ def main():
         print(f"So {len(per_frame)} frames com tapete suficiente. Preciso de pelo menos 5.")
         print("Dica: filme o tapete vazio de varios angulos, bem iluminado e em foco.")
         sys.exit(1)
+
+    if not args.no_auto_layout:
+        ids0, corners0 = per_frame[0]
+        try:
+            auto_layout, info = detect_layout_auto(
+                corners0, ids0, config.BOARD["marker_length_m"], dict_name,
+                image_size=image_size)
+            if auto_layout is not None:
+                board = build_board_from_layout(auto_layout)
+                print(f"Layout: auto {info.get('type')}")
+        except Exception as e:
+            print(f"AVISO: auto-layout falhou: {e}")
 
     common = set(per_frame[0][0].ravel().tolist())
     for ids, _ in per_frame[1:]:

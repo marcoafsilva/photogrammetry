@@ -6,13 +6,18 @@ Dependencias opcionais (ver requirements-ai.txt):
     pillow
 
 Tudo e importado de forma preguicosa: se nao estiver instalado, as funcoes
-levanta excecao e o pipeline cai no metodo classico (GrabCut / extrusao).
+levantam excecao e o pipeline cai no metodo classico (GrabCut / relevo plano).
+Para desligar a IA de vez, defina SCAN3D_AI=0.
 """
 
 import os
 
 import cv2
 import numpy as np
+
+# limites de tempo para downloads do HuggingFace (evita travar o pipeline)
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
 
 def _torch():
@@ -24,6 +29,8 @@ def _torch():
 
 
 def ai_available():
+    if os.environ.get("SCAN3D_AI", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
     if _torch() is None:
         return False
     try:
@@ -40,7 +47,9 @@ def _device_str():
 
 
 _sam_state = None
+_sam_failed = None
 _depth_state = None
+_depth_failed = None
 
 
 def segment_sam(image_bgr, box, model_id=None):
@@ -48,7 +57,7 @@ def segment_sam(image_bgr, box, model_id=None):
 
     Retorna mascara bool (H,W). Requer torch + transformers + pillow.
     """
-    global _sam_state
+    global _sam_state, _sam_failed
     torch = _torch()
     if torch is None:
         raise RuntimeError("torch nao instalado")
@@ -56,12 +65,18 @@ def segment_sam(image_bgr, box, model_id=None):
 
     mid = model_id or os.environ.get("SAM_MODEL", "facebook/sam-vit-base")
     if _sam_state is None or _sam_state[2] != mid:
-        device = _device_str()
-        model = SamModel.from_pretrained(mid)
-        processor = SamProcessor.from_pretrained(mid)
-        model.to(device)
-        model.eval()
-        _sam_state = (model, processor, mid, device)
+        if _sam_failed == mid:
+            raise RuntimeError("SAM indisponivel (falhou ao carregar antes)")
+        try:
+            device = _device_str()
+            model = SamModel.from_pretrained(mid)
+            processor = SamProcessor.from_pretrained(mid)
+            model.to(device)
+            model.eval()
+            _sam_state = (model, processor, mid, device)
+        except Exception:
+            _sam_failed = mid
+            raise
     model, processor, _, device = _sam_state
 
     image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
@@ -94,7 +109,7 @@ def segment_sam(image_bgr, box, model_id=None):
 
 def estimate_depth(image_bgr, model_id=None):
     """Estima profundidade relativa (Depth Anything) -> array float (H,W)."""
-    global _depth_state
+    global _depth_state, _depth_failed
     torch = _torch()
     if torch is None:
         raise RuntimeError("torch nao instalado")
@@ -103,9 +118,15 @@ def estimate_depth(image_bgr, model_id=None):
 
     mid = model_id or os.environ.get("DEPTH_MODEL", "depth-anything/Depth-Anything-V2-Small-hf")
     if _depth_state is None or _depth_state[1] != mid:
-        device = 0 if torch.cuda.is_available() else -1
-        pipe = pipeline("depth-estimation", model=mid, device=device)
-        _depth_state = (pipe, mid)
+        if _depth_failed == mid:
+            raise RuntimeError("Depth indisponivel (falhou ao carregar antes)")
+        try:
+            device = 0 if torch.cuda.is_available() else -1
+            pipe = pipeline("depth-estimation", model=mid, device=device)
+            _depth_state = (pipe, mid)
+        except Exception:
+            _depth_failed = mid
+            raise
     pipe, _ = _depth_state
 
     rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)

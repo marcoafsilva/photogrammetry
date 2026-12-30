@@ -20,6 +20,14 @@ RUN pip install --no-cache-dir torch --index-url ${TORCH_INDEX} \
         -r backend/requirements.txt \
         -r requirements-ai.txt
 
+# Baixa os modelos de IA ja no build (evita travar/baixar no runtime).
+ENV HF_HUB_DOWNLOAD_TIMEOUT=60 \
+    HF_HUB_ETAG_TIMEOUT=30
+RUN python -c "from transformers import SamModel, SamProcessor; m='facebook/sam-vit-base'; SamModel.from_pretrained(m); SamProcessor.from_pretrained(m)" \
+    || echo "AVISO: SAM nao cacheado no build (tera fallback)"
+RUN python -c "from transformers import pipeline; pipeline('depth-estimation', model='depth-anything/Depth-Anything-V2-Small-hf')" \
+    || echo "AVISO: Depth Anything nao cacheado no build (tera fallback)"
+
 COPY . .
 
 ENV QT_QPA_PLATFORM=offscreen

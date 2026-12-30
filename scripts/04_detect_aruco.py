@@ -26,6 +26,8 @@ from src.aruco import (
     estimate_board_pose,
     rvec_tvec_to_camera_center,
     mask_detected_markers,
+    detect_layout_auto,
+    build_board_from_layout,
 )
 
 
@@ -43,6 +45,7 @@ def main():
     ap.add_argument("--no-mask", action="store_true", help="nao gerar frames mascarados")
     ap.add_argument("--board-mode", choices=["grid", "layout"], default=config.BOARD_MODE)
     ap.add_argument("--layout-path", default=config.LAYOUT_PATH)
+    ap.add_argument("--no-auto-layout", action="store_true")
     args = ap.parse_args()
 
     frames = sorted(glob.glob(os.path.join(args.frames_dir, "*.jpg"))) + \
@@ -65,6 +68,7 @@ def main():
     poses = {}
     n_pose = 0
     n_mask = 0
+    auto_decided = args.no_auto_layout
 
     for f in frames:
         img = cv2.imread(f)
@@ -73,6 +77,19 @@ def main():
         name = os.path.basename(f)
 
         corners, ids, _ = det.detectMarkers(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+
+        if not auto_decided and ids is not None and len(ids) >= det_cfg["min_markers_pose"]:
+            auto_decided = True
+            try:
+                auto_layout, info = detect_layout_auto(
+                    corners, ids, config.BOARD["marker_length_m"], dict_name,
+                    image_size=(img.shape[1], img.shape[0]))
+                if auto_layout is not None:
+                    board = build_board_from_layout(auto_layout)
+                    print(f"Layout: auto {info.get('type')}", flush=True)
+            except Exception as e:
+                print(f"AVISO: auto-layout falhou: {e}", flush=True)
+
         obj_pts, img_pts, rvec, tvec = estimate_board_pose(
             board, corners, ids, K, dist, min_markers=det_cfg["min_markers_pose"]
         )

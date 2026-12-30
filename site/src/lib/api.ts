@@ -6,11 +6,20 @@ export type PipelineStatus =
   | 'done'
   | 'error'
 
+export type StepState = 'pending' | 'active' | 'done' | 'error'
+
+export interface JobStep {
+  label: string
+  state: StepState
+}
+
 export interface UploadHandlers {
   /** progresso de 0 a 100 */
   onProgress: (progress: number) => void
   /** etapa atual (texto amigável) */
   onStage: (stage: string) => void
+  /** lista de etapas + detalhe (opcional) */
+  onSteps?: (steps: JobStep[], detail: string) => void
 }
 
 export interface Check {
@@ -29,10 +38,25 @@ export interface BackendStatus {
   ok: boolean
   ai: { torch: string | null; cuda: boolean; transformers: string | null }
   colmap: boolean
+  dense: boolean
+  videoMode: string
+  gpu: boolean
   boardMode: string
   layoutPath: string
   samModel: string
   depthModel: string
+}
+
+interface JobState {
+  id?: string
+  kind?: string
+  status: 'running' | 'done' | 'error'
+  steps: JobStep[]
+  detail?: string
+  progress: number
+  stlUrl?: string | null
+  checks?: Check[]
+  error?: string | null
 }
 
 /**
@@ -51,6 +75,10 @@ export async function fetchStatus(): Promise<BackendStatus | null> {
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 export async function uploadMedia(
   file: File,
   handlers: UploadHandlers,
@@ -61,45 +89,44 @@ export async function uploadMedia(
 
   const formData = new FormData()
   formData.append('file', file)
+  handlers.onStage('Enviando arquivo...')
+  handlers.onProgress(0)
 
-  // o processamento no servidor e um request unico; simulamos um progresso
-  // que avanca ate ~90% enquanto espera e salta para 100% ao concluir
-  handlers.onStage('Processando no servidor...')
-  let p = 0
-  let timer: number | undefined
-  if (typeof window !== 'undefined') {
-    handlers.onProgress(0)
-    timer = window.setInterval(() => {
-      p = Math.min(90, p + Math.max(0.5, (90 - p) * 0.08))
-      handlers.onProgress(Math.round(p))
-    }, 300)
+  const res = await fetch('/api/upload', {
+    method: 'POST',
+    body: formData,
+  })
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`
+    try {
+      const body = (await res.json()) as { detail?: string }
+      if (body.detail) detail = body.detail
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail)
   }
+  const { jobId } = (await res.json()) as { jobId: string }
 
-  try {
-    const res = await fetch('/api/upload', {
-      method: 'POST',
-      body: formData,
-    })
+  while (true) {
+    const r = await fetch(`/api/job/${jobId}`)
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const job = (await r.json()) as JobState
 
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`
-      try {
-        const body = (await res.json()) as { detail?: string }
-        if (body.detail) detail = body.detail
-      } catch {
-        /* ignore */
-      }
-      throw new Error(detail)
+    handlers.onProgress(job.progress ?? 0)
+    handlers.onSteps?.(job.steps ?? [], job.detail ?? '')
+    const active = job.steps?.find((s) => s.state === 'active')
+    if (active) handlers.onStage(active.label)
+
+    if (job.status === 'done') {
+      handlers.onProgress(100)
+      if (!job.stlUrl) throw new Error('Resposta do servidor sem o link do STL.')
+      return { stlUrl: job.stlUrl, checks: job.checks ?? [] }
     }
-
-    const data = (await res.json()) as UploadResult
-    if (!data.stlUrl) {
-      throw new Error('Resposta do servidor sem o link do STL.')
+    if (job.status === 'error') {
+      throw new Error(job.error || 'Falha no processamento.')
     }
-    handlers.onProgress(100)
-    return data
-  } finally {
-    if (timer !== undefined) window.clearInterval(timer)
+    await sleep(700)
   }
 }
 
@@ -125,16 +152,13 @@ const PHOTO_STAGES = [
   'Exportando STL...',
 ]
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 async function simulatePipeline(
   file: File,
   handlers: UploadHandlers,
 ): Promise<UploadResult> {
   const isImage = file.type.startsWith('image/')
   const stages = isImage ? PHOTO_STAGES : VIDEO_STAGES
+  const steps: JobStep[] = stages.map((label) => ({ label, state: 'pending' }))
 
   for (let p = 0; p <= 40; p += 2) {
     handlers.onStage('Enviando arquivo...')
@@ -144,7 +168,11 @@ async function simulatePipeline(
 
   const stageSpan = 60 / stages.length
   for (let i = 0; i < stages.length; i++) {
+    steps.forEach((s, k) => {
+      s.state = k < i ? 'done' : k === i ? 'active' : 'pending'
+    })
     handlers.onStage(stages[i])
+    handlers.onSteps?.(steps, '')
     const from = 40 + i * stageSpan
     const to = 40 + (i + 1) * stageSpan
     for (let p = from; p <= to; p += 2) {
@@ -152,6 +180,7 @@ async function simulatePipeline(
       await sleep(50)
     }
   }
+  steps.forEach((s) => (s.state = 'done'))
 
   handlers.onProgress(100)
   handlers.onStage('Concluído!')

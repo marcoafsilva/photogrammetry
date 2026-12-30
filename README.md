@@ -224,6 +224,15 @@ O site mostra um **status** (IA ativa · SAM + Depth Anything · GPU/CPU) e, ao
 finalizar, as **verificações** do processamento (Segmentação: SAM, Relevo:
 Depth Anything, Tags detectadas, etc.).
 
+### Adaptação automática ao hardware
+
+O backend detecta os recursos sozinho e escolhe o melhor caminho:
+
+- **GPU/CUDA disponível** → IA na GPU e vídeo em 3D (COLMAP denso).
+- **Só CPU** → IA roda em CPU (torch CPU) e, como o COLMAP denso exige CUDA,
+  o **vídeo cai automaticamente num relevo 2.5D** (melhor frame + SAM/Depth).
+  A **foto** sempre funciona (relevo 2.5D com SAM + Depth).
+
 ## Limitações / próximos passos
 
 - A malha pode incluir sobras do fundo; recorte em um slicer ou no Blender.
