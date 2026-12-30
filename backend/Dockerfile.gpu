@@ -45,6 +45,10 @@ RUN python3 -m pip install --no-cache-dir \
         omegaconf einops jaxtyping rembg onnxruntime \
         scikit-build-core ninja pybind11 cmake
 
+# headers do Python (necessarios para compilar o torchmcubes via CMake FindPython)
+RUN apt-get update && apt-get install -y --no-install-recommends python3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
 # torchmcubes precisa compilar contra o torch instalado (sem build isolation)
 RUN python3 -m pip install --no-cache-dir --no-build-isolation \
         git+https://github.com/tatsy/torchmcubes.git
