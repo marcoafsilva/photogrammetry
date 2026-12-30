@@ -39,8 +39,8 @@ const STEPS = [
 
 export default function App() {
   const [tab, setTab] = useState<'scan' | 'tags'>('scan')
-  const [file, setFile] = useState<File | null>(null)
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null)
+  const [files, setFiles] = useState<File[]>([])
+  const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [status, setStatus] = useState<PipelineStatus>('idle')
   const [progress, setProgress] = useState(0)
   const [stage, setStage] = useState('')
@@ -91,17 +91,17 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      revoke(mediaUrl)
+      previewUrls.forEach(revoke)
       revoke(resultUrl)
     }
-  }, [mediaUrl, resultUrl])
+  }, [previewUrls, resultUrl])
 
-  function handleFile(next: File) {
-    if (runningRef.current) return
-    revoke(mediaUrl)
+  function handleFiles(next: File[]) {
+    if (runningRef.current || next.length === 0) return
+    previewUrls.forEach(revoke)
     revoke(resultUrl)
-    setFile(next)
-    setMediaUrl(URL.createObjectURL(next))
+    setFiles(next)
+    setPreviewUrls(next.map((f) => URL.createObjectURL(f)))
     setStatus('ready')
     setProgress(0)
     setStage('')
@@ -114,7 +114,7 @@ export default function App() {
   }
 
   const start = useCallback(async () => {
-    if (!file || runningRef.current) return
+    if (files.length === 0 || runningRef.current) return
     runningRef.current = true
     setError(null)
     setStatus('uploading')
@@ -123,7 +123,7 @@ export default function App() {
     setStepProgress(0)
     setDetail('')
     try {
-      const res = await uploadMedia(file, {
+      const res = await uploadMedia(files, {
         onProgress: setProgress,
         onStage: setStage,
         onSteps: (s, d, p) => {
@@ -141,13 +141,13 @@ export default function App() {
     } finally {
       runningRef.current = false
     }
-  }, [file])
+  }, [files])
 
   function reset() {
-    revoke(mediaUrl)
+    previewUrls.forEach(revoke)
     revoke(resultUrl)
-    setFile(null)
-    setMediaUrl(null)
+    setFiles([])
+    setPreviewUrls([])
     setResultUrl(null)
     setChecks([])
     setSteps([])
@@ -159,8 +159,8 @@ export default function App() {
     setError(null)
   }
 
-  const isImage = !!file && file.type.startsWith('image/')
-  const stlName = `${(file?.name ?? 'modelo').replace(/\.[^.]+$/, '')}.stl`
+  const isVideo = files.length === 1 && files[0].type.startsWith('video/')
+  const stlName = `${(files[0]?.name ?? 'modelo').replace(/\.[^.]+$/, '')}.stl`
   const stepIndex = status === 'idle' || status === 'ready' ? 0 : status === 'done' ? 2 : 1
 
   return (
@@ -256,6 +256,11 @@ export default function App() {
                 <span className="rounded-full bg-white/5 px-2.5 py-1 text-slate-400">
                   vídeo: {backendStatus.dense ? '3D (GPU)' : 'relevo 2.5D (CPU)'}
                 </span>
+                {backendStatus.single3d && (
+                  <span className="rounded-full bg-white/5 px-2.5 py-1 text-slate-400">
+                    foto única: 3D (IA)
+                  </span>
+                )}
               </>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-300">
@@ -295,28 +300,42 @@ export default function App() {
             ))}
           </div>
 
-          {status === 'idle' && <UploadZone onFile={handleFile} />}
+          {status === 'idle' && <UploadZone onFiles={handleFiles} />}
 
-          {status === 'ready' && file && mediaUrl && (
+          {status === 'ready' && files.length > 0 && (
             <div className="space-y-4">
-              {isImage ? (
-                <img
-                  src={mediaUrl}
-                  alt="pré-visualização"
-                  className="aspect-video w-full rounded-2xl bg-black object-contain"
-                />
-              ) : (
+              {isVideo ? (
                 <video
-                  src={mediaUrl}
+                  src={previewUrls[0]}
                   controls
                   playsInline
                   className="aspect-video w-full rounded-2xl bg-black object-contain"
                 />
+              ) : (
+                <div className="grid grid-cols-4 gap-2">
+                  {previewUrls.slice(0, 8).map((u, i) => (
+                    <img
+                      key={i}
+                      src={u}
+                      alt=""
+                      className="aspect-square w-full rounded-lg bg-black object-cover"
+                    />
+                  ))}
+                  {previewUrls.length > 8 && (
+                    <div className="flex aspect-square items-center justify-center rounded-lg bg-white/5 text-xs text-slate-400">
+                      +{previewUrls.length - 8}
+                    </div>
+                  )}
+                </div>
               )}
               <div className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-white">{file.name}</p>
-                  <p className="text-xs text-slate-400">{formatBytes(file.size)}</p>
+                  <p className="truncate text-sm font-semibold text-white">
+                    {files.length === 1 ? files[0].name : `${files.length} fotos`}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {formatBytes(files.reduce((s, f) => s + f.size, 0))}
+                  </p>
                 </div>
                 <button
                   onClick={reset}
@@ -388,12 +407,9 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-sm font-semibold text-white">
-                    {isImage ? 'Relevo pronto!' : 'Modelo pronto!'}
+                    Modelo pronto!
                   </p>
-                  <p className="text-xs text-emerald-200/80">
-                    {stlName}
-                    {isImage ? ' · relevo 2.5D' : ' · modelo 3D'}
-                  </p>
+                  <p className="text-xs text-emerald-200/80">{stlName}</p>
                 </div>
               </div>
               <StlViewer url={resultUrl} />

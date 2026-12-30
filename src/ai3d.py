@@ -1,0 +1,55 @@
+"""Single-image -> 3D com TripoSR (opcional; precisa do pacote `tsr`)."""
+
+import importlib.util
+
+_model = None
+
+
+def triposr_available():
+    try:
+        return importlib.util.find_spec("tsr") is not None
+    except Exception:
+        return False
+
+
+def _get_model():
+    global _model
+    if _model is None:
+        import torch
+        from tsr.system import TSR
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model = TSR.from_pretrained(
+            "stabilityai/TripoSR", config_name="config.yaml", weight_name="model.ckpt"
+        )
+        model.renderer.set_chunk_size(8192)
+        model.to(device)
+        _model = (model, device)
+    return _model
+
+
+def image_to_mesh(image_path, resolution=256):
+    """Gera uma malha (trimesh.Trimesh) a partir de uma unica imagem."""
+    import numpy as np
+    import torch
+    from PIL import Image
+    model, device = _get_model()
+
+    image = Image.open(image_path).convert("RGB")
+    try:
+        import rembg
+        from tsr.utils import remove_background, resize_foreground
+        session = rembg.new_session()
+        image = remove_background(image, session)
+        image = resize_foreground(image, 0.85)
+    except Exception:
+        pass
+
+    arr = np.array(image).astype(np.float32) / 255.0
+    if arr.shape[2] == 4:
+        arr = arr[:, :, :3] * arr[:, :, 3:4] + (1.0 - arr[:, :, 3:4]) * 0.5
+    image = Image.fromarray((arr * 255.0).astype(np.uint8))
+
+    with torch.no_grad():
+        scene_codes = model([image], device=device)
+    meshes = model.extract_mesh(scene_codes, False, resolution=resolution)
+    return meshes[0]

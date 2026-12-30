@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from typing import List
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "output"
@@ -41,7 +42,7 @@ PHOTO_STEPS = [
     "Estimando pose e escala",
     "Retificando imagem",
     "Segmentando objeto",
-    "Gerando relevo",
+    "Gerando modelo 3D",
     "Exportando STL",
 ]
 
@@ -63,7 +64,7 @@ VIDEO_FALLBACK_STEPS = [
     "Detectando tags e pose",
     "Selecionando melhor frame",
     "Segmentando objeto",
-    "Gerando relevo",
+    "Gerando modelo 3D",
     "Exportando STL",
 ]
 
@@ -124,15 +125,25 @@ def _ai_status():
     return ai
 
 
+def _single3d_available():
+    try:
+        import importlib.util
+        return importlib.util.find_spec("tsr") is not None
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Controle dos jobs
 # ---------------------------------------------------------------------------
 
 def _new_job(kind, dense=True):
     if kind == "image":
-        steps = PHOTO_STEPS
+        steps = list(PHOTO_STEPS)
     else:
-        steps = VIDEO_STEPS if dense else VIDEO_FALLBACK_STEPS
+        steps = list(VIDEO_STEPS if dense else VIDEO_FALLBACK_STEPS)
+        if kind == "photos":
+            steps[0] = "Preparando fotos"
     return {
         "id": uuid.uuid4().hex[:12],
         "kind": kind,
@@ -327,6 +338,50 @@ def _photo_worker(job, in_path):
             _fail(job, f"Erro: {e}")
 
 
+def _single3d_worker(job, in_path):
+    with WORK_LOCK:
+        try:
+            stl = RESULTS / f"{job['id']}.stl"
+
+            def on_line(line):
+                m = re.search(r"STEP:\s*(.+)", line)
+                if m:
+                    label = m.group(1).strip()
+                    labels = [st["label"] for st in job["steps"]]
+                    if label in labels:
+                        _set_step(job, labels.index(label))
+
+            # 1) tenta 3D por IA (TripoSR)
+            rc, out = _run_stream([
+                "scripts/08_photo_to_3d.py", in_path,
+                "--board-mode", BOARD_MODE, "--layout-path", LAYOUT_PATH,
+                "--out", stl,
+            ], on_line)
+            if rc == 0 and stl.exists():
+                checks = [{"label": "Modo", "value": "3D IA (TripoSR, foto unica)", "ok": True}]
+                checks += _photo_checks(out)
+                if "TripoSR" in out:
+                    checks.append({"label": "3D (IA)", "value": "TripoSR", "ok": True})
+                _complete(job, f"/api/result/{stl.name}", checks)
+                return
+
+            # 2) fallback: relevo 2.5D (07)
+            _set_step(job, 0)
+            rc2, out2 = _run_stream([
+                "scripts/07_photo_relief.py", in_path,
+                "--board-mode", BOARD_MODE, "--layout-path", LAYOUT_PATH,
+                "--out", stl,
+            ], on_line)
+            if rc2 != 0 or not stl.exists():
+                _fail(job, f"Falha no 3D IA e no relevo: {out2[-800:]}")
+                return
+            checks = [{"label": "Modo", "value": "relevo 2.5D (fallback)", "ok": True}]
+            checks += _photo_checks(out2)
+            _complete(job, f"/api/result/{stl.name}", checks)
+        except Exception as e:  # noqa: BLE001
+            _fail(job, f"Erro: {e}")
+
+
 def _pick_best_frame():
     """Escolhe o frame mais 'de cima' (melhor para relevo 2.5D) via poses.json."""
     frames_dir = OUTPUT / "frames"
@@ -364,13 +419,25 @@ def _video_worker(job, in_path):
             log = ""
 
             _set_step(job, 0)
-            rc, out = _run_stream(["scripts/02_extract_frames.py", in_path])
+            photos = job.get("photos")
+            if photos:
+                frames_dir = OUTPUT / "frames"
+                shutil.rmtree(frames_dir, ignore_errors=True)
+                frames_dir.mkdir(parents=True, exist_ok=True)
+                for i, ph in enumerate(photos):
+                    ext = os.path.splitext(str(ph))[1].lower() or ".jpg"
+                    shutil.copyfile(str(ph), frames_dir / f"photo_{i:05d}{ext}")
+                out = f"{len(photos)} fotos prontas em {frames_dir}"
+                rc = 0
+                n_frames = len(photos)
+            else:
+                rc, out = _run_stream(["scripts/02_extract_frames.py", in_path])
+                if rc != 0:
+                    _fail(job, f"Falha ao extrair frames: {out[-800:]}")
+                    return
+                m = re.search(r"(\d+) frames salvos", out)
+                n_frames = int(m.group(1)) if m else 0
             log += out
-            if rc != 0:
-                _fail(job, f"Falha ao extrair frames: {out[-800:]}")
-                return
-            m = re.search(r"(\d+) frames salvos", out)
-            n_frames = int(m.group(1)) if m else 0
 
             _set_step(job, 1)
             rc, out = _run_stream(["scripts/03_calibrate.py",
@@ -397,7 +464,7 @@ def _video_worker(job, in_path):
                 if best is None:
                     _fail(job, "Nao encontrei frames para o relevo.")
                     return
-                labelmap = {"Segmentando objeto": 4, "Gerando relevo": 5, "Exportando STL": 6}
+                labelmap = {"Segmentando objeto": 4, "Gerando modelo 3D": 5, "Exportando STL": 6}
 
                 def on_photo(line):
                     m = re.search(r"STEP:\s*(.+)", line)
@@ -500,6 +567,7 @@ def status():
         "colmap": bool(shutil.which("colmap")),
         "dense": dense,
         "videoMode": "3d" if dense else "relief",
+        "single3d": _single3d_available(),
         "gpu": _gpu_available(),
         "boardMode": BOARD_MODE,
         "layoutPath": LAYOUT_PATH,
@@ -509,26 +577,47 @@ def status():
 
 
 @app.post("/api/upload")
-async def upload(file: UploadFile = File(...)):
-    name = file.filename or ""
-    ctype = (file.content_type or "").lower()
-    ext = os.path.splitext(name)[1].lower()
-    is_image = ctype.startswith("image/") or ext in IMG_EXTS
-    is_video = ctype.startswith("video/") or ext in VID_EXTS
-    if not (is_image or is_video):
-        raise HTTPException(status_code=400, detail="Envie uma foto ou um video.")
+async def upload(files: List[UploadFile] = File(...)):
+    if not files:
+        raise HTTPException(status_code=400, detail="Nenhum arquivo enviado.")
+    saved = []
+    for f in files:
+        name = f.filename or ""
+        ctype = (f.content_type or "").lower()
+        ext = os.path.splitext(name)[1].lower()
+        is_image = ctype.startswith("image/") or ext in IMG_EXTS
+        is_video = ctype.startswith("video/") or ext in VID_EXTS
+        if not (is_image or is_video):
+            raise HTTPException(status_code=400, detail="Envie fotos ou um video.")
+        saved.append((ext, is_image, is_video, f))
 
-    job = _new_job("image" if is_image else "video", dense=_dense_available())
-    if not ext:
-        ext = ".jpg" if is_image else ".mp4"
-    in_path = INPUT / f"upload_{job['id']}{ext}"
-    in_path.write_bytes(await file.read())
+    if len(saved) == 1 and saved[0][2]:
+        kind = "video"
+    elif all(s[1] for s in saved):
+        kind = "image" if len(saved) == 1 else "photos"
+    else:
+        raise HTTPException(status_code=400, detail="Envie um video OU uma ou mais fotos.")
+
+    job = _new_job(kind, dense=_dense_available())
+    paths = []
+    for i, (ext, is_image, _is_video, f) in enumerate(saved):
+        if not ext:
+            ext = ".jpg" if is_image else ".mp4"
+        p = INPUT / f"upload_{job['id']}_{i}{ext}"
+        p.write_bytes(await f.read())
+        paths.append(p)
+
+    if kind == "photos":
+        job["photos"] = [str(p) for p in paths]
 
     with JOBS_LOCK:
         JOBS[job["id"]] = job
 
-    target = _photo_worker if is_image else _video_worker
-    threading.Thread(target=target, args=(job, in_path), daemon=True).start()
+    if kind == "image":
+        target = _single3d_worker if _single3d_available() else _photo_worker
+    else:
+        target = _video_worker
+    threading.Thread(target=target, args=(job, paths[0]), daemon=True).start()
     return {"jobId": job["id"]}
 
 

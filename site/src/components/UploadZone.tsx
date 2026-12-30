@@ -1,18 +1,20 @@
 import { useRef, useState } from 'react'
 
 interface UploadZoneProps {
-  onFile: (file: File) => void
+  onFiles: (files: File[]) => void
   disabled?: boolean
 }
 
-export function UploadZone({ onFile, disabled }: UploadZoneProps) {
+export function UploadZone({ onFiles, disabled }: UploadZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
 
-  function pickFile(file: File | undefined) {
-    if (file && (file.type.startsWith('video/') || file.type.startsWith('image/'))) {
-      onFile(file)
-    }
+  function pickFiles(list: FileList | null) {
+    if (!list) return
+    const files = Array.from(list).filter(
+      (f) => f.type.startsWith('video/') || f.type.startsWith('image/'),
+    )
+    if (files.length) onFiles(files)
   }
 
   return (
@@ -32,7 +34,7 @@ export function UploadZone({ onFile, disabled }: UploadZoneProps) {
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        if (!disabled) pickFile(e.dataTransfer.files[0])
+        if (!disabled) pickFiles(e.dataTransfer.files)
       }}
       className={[
         'group relative flex w-full cursor-pointer flex-col items-center justify-center',
@@ -50,8 +52,9 @@ export function UploadZone({ onFile, disabled }: UploadZoneProps) {
         ref={inputRef}
         type="file"
         accept="image/*,video/*"
+        multiple
         className="hidden"
-        onChange={(e) => pickFile(e.target.files?.[0])}
+        onChange={(e) => pickFiles(e.target.files)}
       />
 
       <div
@@ -77,13 +80,13 @@ export function UploadZone({ onFile, disabled }: UploadZoneProps) {
       </div>
 
       <p className="text-base font-semibold text-white">
-        Toque para enviar uma foto ou vídeo
+        Toque para enviar fotos ou vídeo
       </p>
       <p className="mt-1 text-sm text-slate-400">
-        ou arraste e solte aqui (MP4, MOV, JPG, PNG…)
+        ou arraste e solte aqui (1 vídeo ou várias fotos)
       </p>
       <p className="mt-4 text-xs text-slate-500">
-        Vídeo → modelo 3D · Foto → relevo 2.5D
+        1 foto → 3D por IA · várias fotos/vídeo → 3D multi-view · tags automáticas
       </p>
     </div>
   )

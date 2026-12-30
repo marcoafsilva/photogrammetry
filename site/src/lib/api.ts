@@ -40,6 +40,7 @@ export interface BackendStatus {
   ai: { torch: string | null; cuda: boolean; transformers: string | null }
   colmap: boolean
   dense: boolean
+  single3d?: boolean
   videoMode: string
   gpu: boolean
   boardMode: string
@@ -91,15 +92,15 @@ function sleep(ms: number): Promise<void> {
 }
 
 export async function uploadMedia(
-  file: File,
+  files: File[],
   handlers: UploadHandlers,
 ): Promise<UploadResult> {
   if (DEMO_MODE) {
-    return simulatePipeline(file, handlers)
+    return simulatePipeline(files[0], handlers)
   }
 
   const formData = new FormData()
-  formData.append('file', file)
+  for (const f of files) formData.append('files', f)
   handlers.onStage('Enviando arquivo...')
   handlers.onProgress(0)
 

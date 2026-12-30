@@ -243,12 +243,14 @@ Configuração do backend: `BOARD_MODE` (`grid`/`layout`) e `LAYOUT_PATH`
 
 ### Adaptação automática ao hardware
 
-O backend detecta os recursos sozinho e escolhe o melhor caminho:
+O backend detecta os recursos e o tipo de entrada sozinho e escolhe o melhor caminho:
 
-- **GPU/CUDA disponível** → IA na GPU e vídeo em 3D (COLMAP denso).
-- **Só CPU** → IA roda em CPU (torch CPU) e, como o COLMAP denso exige CUDA,
-  o **vídeo cai automaticamente num relevo 2.5D** (melhor frame + SAM/Depth).
-  A **foto** sempre funciona (relevo 2.5D com SAM + Depth).
+- **1 foto** → **3D por IA (TripoSR)** com escala pelas tags; se a IA 3D
+  não estiver disponível/falhar, cai no **relevo 2.5D** (SAM + Depth).
+- **várias fotos** ou **vídeo** → **3D multi-view (COLMAP)**; a reconstrução
+  densa usa a GPU (CUDA). Sem GPU/CUDA, cai no relevo 2.5D (melhor frame).
+- **tags** (grid/anel/livre) são detectadas automaticamente em todos os casos.
+- As **fotos** podem ser 1 ou várias no mesmo campo de upload.
 
 ## Limitações / próximos passos
 

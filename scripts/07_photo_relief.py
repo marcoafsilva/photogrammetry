@@ -239,7 +239,7 @@ def main():
     print(f"Segmentacao: {seg_mode} | contorno {len(contour)} pts | bbox {base_bw:.1f} x {base_bh:.1f} mm")
 
     # --- relevo ---
-    print("STEP:Gerando relevo", flush=True)
+    print("STEP:Gerando modelo 3D", flush=True)
     used_depth = False
     if use_ai and not args.flat:
         try:
