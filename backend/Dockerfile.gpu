@@ -1,6 +1,6 @@
 # Backend GPU (para o Bazzite/PC com NVIDIA): COLMAP compilado com CUDA +
-# PyTorch CUDA + modelos de IA. Build pesado (~30-40 min) e imagem grande.
-# No Bazzite: podman compose -f docker-compose.gpu-node.yml up -d --build
+# PyTorch (CPU, para os modelos de IA) + modelos. Build pesado (~30-40 min).
+# No Bazzite: ./gpu-node.sh
 
 FROM docker.io/nvidia/cuda:12.4.1-devel-ubuntu22.04
 
@@ -31,7 +31,7 @@ COPY backend/requirements.txt ./backend/requirements.txt
 COPY requirements-ai.txt ./
 
 RUN python3 -m pip install --no-cache-dir --upgrade pip \
-    && python3 -m pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cu124 \
+    && python3 -m pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
     && python3 -m pip install --no-cache-dir \
         numpy opencv-contrib-python-headless trimesh \
         -r backend/requirements.txt \

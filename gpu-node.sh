@@ -16,8 +16,8 @@ fi
 IMAGE=scanner3d-backend-gpu:latest
 NAME=scanner3d-backend
 PORT="${PORT:-8000}"
-BOARD_MODE="${BOARD_MODE:-layout}"
-LAYOUT_PATH="${LAYOUT_PATH:-test_data/layout_ring9.json}"
+BOARD_MODE="${BOARD_MODE:-grid}"
+LAYOUT_PATH="${LAYOUT_PATH:-}"
 
 echo ">> container engine: $ENGINE"
 "$ENGINE" build -t "$IMAGE" -f backend/Dockerfile.gpu .

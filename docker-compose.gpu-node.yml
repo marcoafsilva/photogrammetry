@@ -15,7 +15,8 @@ services:
     devices:
       - nvidia.com/gpu=all
     environment:
-      # modo das tags: "grid" (tapete 5x7) ou "layout" (tags livres)
-      - BOARD_MODE=layout
-      - LAYOUT_PATH=test_data/layout_ring9.json
+      # as tags sao detectadas automaticamente (grid/anel/livre); "grid" e so fallback
+      - BOARD_MODE=grid
+      # - BOARD_MODE=layout  # se quiser um layout customizado em LAYOUT_PATH
+      # - LAYOUT_PATH=test_data/layout_ring9.json
       # - SCAN3D_AI=0   # desliga a IA (modo classico)

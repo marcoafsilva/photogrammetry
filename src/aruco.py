@@ -433,9 +433,15 @@ def detect_layout_auto(corners, ids, marker_length_m, dictionary="DICT_4X4_50",
 def load_layout(board_mode, board_cfg, layout_path):
     """Retorna (board, nome_do_dicionario) conforme o modo configurado."""
     if board_mode == "layout":
-        with open(layout_path) as f:
-            layout = json.load(f)
-        return build_board_from_layout(layout), layout["dictionary"]
+        try:
+            with open(layout_path) as f:
+                layout = json.load(f)
+            return build_board_from_layout(layout), layout["dictionary"]
+        except FileNotFoundError:
+            print(
+                f"AVISO: layout '{layout_path}' nao encontrado; "
+                "usando deteccao automatica (grid/anel/livre)."
+            )
     return make_board(board_cfg), board_cfg["dictionary"]
 
 
