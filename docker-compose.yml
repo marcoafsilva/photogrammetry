@@ -1,3 +1,5 @@
+# Homelab: frontend (Traefik) + gateway (status/WoL/proxy para o backend GPU).
+# O backend GPU roda no Bazzite (ver docker-compose.gpu-node.yml).
 services:
   scanner3d:
     build:
@@ -6,16 +8,14 @@ services:
     restart: unless-stopped
     networks:
       - dev
-      - internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     labels:
       # --- roteamento via Traefik ---
       - "traefik.enable=true"
       - "traefik.docker.network=dev"
 
-      # Regra de host
       - "traefik.http.routers.scanner3d.rule=Host(`scanner3d.homelab`)"
-
-      # HTTP simples (sem TLS) — porta interna do nginx
       - "traefik.http.routers.scanner3d.entrypoints=web"
       - "traefik.http.services.scanner3d.loadbalancer.server.port=80"
 
@@ -28,29 +28,22 @@ services:
       # - "traefik.http.middlewares.scanner3d-redirect.redirectscheme.scheme=https"
       # - "traefik.http.routers.scanner3d-http.middlewares=scanner3d-redirect"
 
-  backend:
+  gateway:
     build:
-      context: .
-      dockerfile: backend/Dockerfile
-      args:
-        # CPU por padrao (imagem menor). O script ./up.sh detecta a GPU e
-        # troca automaticamente para CUDA (ver docker-compose.gpu.yml).
-        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
-    image: scanner3d-backend:latest
+      context: ./gateway
+    image: scanner3d-gateway:latest
     restart: unless-stopped
-    networks:
-      - internal
+    # rede host: consegue mandar Wake-on-LAN (broadcast na LAN) e alcancar o Bazzite
+    network_mode: host
     environment:
-      # modo das tags: "grid" (tapete 5x7) ou "layout" (tags livres)
-      - BOARD_MODE=layout
-      - LAYOUT_PATH=test_data/layout_ring9.json
-      # modelos: sobrescreva se quiser
-      # - SAM_MODEL=facebook/sam-vit-base
-      # - DEPTH_MODEL=depth-anything/Depth-Anything-V2-Small-hf
-    # GPU: use o override docker-compose.gpu.yml (o ./up.sh faz isso sozinho)
+      # >>> configure com o IP:porta do backend GPU no Bazzite <<<
+      - GPU_BACKEND_URL=http://192.168.15.9:8000
+      # >>> MAC da placa de rede do Bazzite (para Wake-on-LAN) <<<
+      - WOL_MAC=64:1C:67:AC:E8:9D
+      # broadcast da sua rede (ex.: 192.168.1.255) ou 255.255.255.255
+      - WOL_BROADCAST=192.168.15.255
+      - WOL_PORT=9
 
 networks:
   dev:
     external: true
-  internal:
-    driver: bridge

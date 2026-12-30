@@ -78,12 +78,14 @@ app = FastAPI(title="Scan3D backend")
 # ---------------------------------------------------------------------------
 
 def _gpu_available():
-    if not shutil.which("nvidia-smi"):
-        return False
-    try:
-        return subprocess.run(["nvidia-smi", "-L"], capture_output=True).returncode == 0
-    except Exception:
-        return False
+    if shutil.which("nvidia-smi"):
+        try:
+            if subprocess.run(["nvidia-smi", "-L"], capture_output=True).returncode == 0:
+                return True
+        except Exception:
+            pass
+    # dentro do container com CDI (podman) os dispositivos aparecem em /dev
+    return os.path.exists("/dev/nvidia0") or os.path.exists("/dev/nvidiactl")
 
 
 def _colmap_has_cuda():

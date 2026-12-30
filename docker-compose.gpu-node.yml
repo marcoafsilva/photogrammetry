@@ -1,0 +1,21 @@
+# Bazzite (Podman): backend GPU com COLMAP CUDA + torch CUDA.
+# Rodar no Bazzite:
+#   podman compose -f docker-compose.gpu-node.yml up -d --build
+# (ou: podman-compose -f docker-compose.gpu-node.yml up -d --build)
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.gpu
+    image: scanner3d-backend-gpu:latest
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    # GPU NVIDIA via CDI (Bazzite ja configura o CDI do podman)
+    devices:
+      - nvidia.com/gpu=all
+    environment:
+      # modo das tags: "grid" (tapete 5x7) ou "layout" (tags livres)
+      - BOARD_MODE=layout
+      - LAYOUT_PATH=test_data/layout_ring9.json
+      # - SCAN3D_AI=0   # desliga a IA (modo classico)

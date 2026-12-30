@@ -191,38 +191,47 @@ scripts/
   07_photo_relief.py    # foto única -> relevo 2.5D (STL)
 ```
 
-## Docker (site + backend com IA)
+## Docker — site no homelab + backend GPU no Bazzite (opção B)
 
-O `docker-compose.yml` sobe dois serviços (rede interna + Traefik no `scanner3d.homelab`):
+Arquitetura dividida:
 
-- **scanner3d** — frontend React servido por nginx (faz proxy de `/api` → backend).
-- **backend** — FastAPI com Python + OpenCV + **PyTorch/transformers (SAM + Depth Anything)**,
-  instala `requirements.txt`/`requirements-ai.txt` na imagem. Roda o pipeline
-  (`07_photo_relief.py` para foto; `02..06` para vídeo) e devolve o STL + as
-  **verificações** exibidas no site.
+- **Homelab** (`docker-compose.yml`):
+  - **scanner3d** — frontend React/nginx atrás do Traefik (`scanner3d.homelab`).
+  - **gateway** — pequeno serviço (rede host) que responde o status do Bazzite,
+    manda **Wake-on-LAN** e faz proxy de `/api` para o backend GPU.
+- **Bazzite (PC com a RTX 3050, Podman)** (`docker-compose.gpu-node.yml`):
+  - **backend** — FastAPI + COLMAP **compilado com CUDA** + PyTorch CUDA + IA
+    (SAM + Depth Anything). Porta 8000, GPU via CDI (`nvidia.com/gpu=all`).
+
+Por que dividir: a reconstrução densa (3D de vídeo) do COLMAP exige CUDA. O
+homelab é só CPU (gera relevo 2.5D) e a GPU fica no Bazzite.
+
+### 1) Homelab
+
+No `docker-compose.yml`, serviço `gateway`, configure:
+- `GPU_BACKEND_URL=http://<ip-do-bazzite>:8000`
+- `WOL_MAC=<MAC da placa de rede do Bazzite>`
+- `WOL_BROADCAST=192.168.x.255` (broadcast da sua rede)
 
 ```bash
 docker network create dev   # uma vez
-./up.sh                     # detecta GPU NVIDIA e compila com CUDA ou CPU
+docker compose up -d --build
 ```
 
-O `./up.sh` verifica se há **GPU NVIDIA acessível pelo Docker** (driver +
-NVIDIA Container Toolkit):
-- **com GPU**: compila com torch CUDA e usa a GPU (`docker-compose.gpu.yml`);
-- **sem GPU**: compila com torch **CPU** (imagem bem menor, ~1,5 GB).
+### 2) Bazzite (Podman)
 
-CUDA **não é obrigatório** — o código já usa a GPU quando disponível e cai no
-CPU sozinho (`torch.cuda.is_available()`); o site mostra GPU/CPU no status.
-O build manual é `docker compose up -d --build` (CPU por padrão); para forçar
-CUDA: `TORCH_INDEX=https://download.pytorch.org/whl/cu124 docker compose -f
-docker-compose.yml -f docker-compose.gpu.yml up -d --build`.
+```bash
+podman compose -f docker-compose.gpu-node.yml up -d --build
+```
 
-Configuração do backend por variáveis de ambiente (no compose):
-`BOARD_MODE` (`grid`/`layout`) e `LAYOUT_PATH` (ex.: `test_data/layout_ring9.json`).
+O primeiro build compila o COLMAP com CUDA (~30–40 min) e gera uma imagem grande.
 
-O site mostra um **status** (IA ativa · SAM + Depth Anything · GPU/CPU) e, ao
-finalizar, as **verificações** do processamento (Segmentação: SAM, Relevo:
-Depth Anything, Tags detectadas, etc.).
+O site mostra **GPU (Bazzite) offline** + botão **Ligar (Wake-on-LAN)** quando o
+Bazzite está desligado; ao ligar, mostra **IA ativa · GPU · vídeo: 3D (GPU)**.
+O Wake-on-LAN precisa estar habilitado na BIOS/placa de rede do Bazzite.
+
+Configuração do backend: `BOARD_MODE` (`grid`/`layout`) e `LAYOUT_PATH`
+(ex.: `test_data/layout_ring9.json`). `SCAN3D_AI=0` desliga a IA.
 
 ### Adaptação automática ao hardware
 

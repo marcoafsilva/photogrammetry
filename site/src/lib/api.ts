@@ -36,6 +36,7 @@ export interface UploadResult {
 
 export interface BackendStatus {
   ok: boolean
+  gpu_online?: boolean
   ai: { torch: string | null; cuda: boolean; transformers: string | null }
   colmap: boolean
   dense: boolean
@@ -45,6 +46,15 @@ export interface BackendStatus {
   layoutPath: string
   samModel: string
   depthModel: string
+}
+
+export async function sendWol(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/wol', { method: 'POST' })
+    return res.ok
+  } catch {
+    return false
+  }
 }
 
 interface JobState {

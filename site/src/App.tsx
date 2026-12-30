@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { UploadZone } from './components/UploadZone'
 import { TagsView } from './components/TagsView'
 import { StlViewer } from './components/StlViewer'
-import { formatBytes, fetchStatus, uploadMedia, type BackendStatus, type Check, type JobStep, type PipelineStatus } from './lib/api'
+import { formatBytes, fetchStatus, sendWol, uploadMedia, type BackendStatus, type Check, type JobStep, type PipelineStatus } from './lib/api'
 
 function revoke(url: string | null) {
   if (url && url.startsWith('blob:')) URL.revokeObjectURL(url)
@@ -49,18 +49,44 @@ export default function App() {
   const [steps, setSteps] = useState<JobStep[]>([])
   const [detail, setDetail] = useState('')
   const [backendStatus, setBackendStatus] = useState<BackendStatus | null | undefined>(undefined)
+  const [waking, setWaking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const runningRef = useRef(false)
 
   useEffect(() => {
     let alive = true
-    fetchStatus().then((s) => {
-      if (alive) setBackendStatus(s)
-    })
+    const load = () => {
+      fetchStatus().then((s) => {
+        if (alive) setBackendStatus(s)
+      })
+    }
+    load()
+    const id = setInterval(load, 10000)
     return () => {
       alive = false
+      clearInterval(id)
     }
   }, [])
+
+  async function handleWake() {
+    setWaking(true)
+    try {
+      await sendWol()
+    } catch {
+      /* ignore */
+    }
+    const t0 = Date.now()
+    while (Date.now() - t0 < 120000) {
+      await new Promise((r) => setTimeout(r, 3000))
+      const s = await fetchStatus()
+      if (s && s.gpu_online) {
+        setBackendStatus(s)
+        setWaking(false)
+        return
+      }
+    }
+    setWaking(false)
+  }
 
   useEffect(() => {
     return () => {
@@ -199,6 +225,20 @@ export default function App() {
                 <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
                 Backend offline
               </span>
+            ) : backendStatus.gpu_online === false ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/10 px-2.5 py-1 text-rose-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+                  GPU (Bazzite) offline
+                </span>
+                <button
+                  onClick={handleWake}
+                  disabled={waking}
+                  className="rounded-full bg-indigo-500/20 px-3 py-1 font-semibold text-indigo-200 transition-colors hover:bg-indigo-500/30 disabled:opacity-60"
+                >
+                  {waking ? 'Acordando…' : 'Ligar (Wake-on-LAN)'}
+                </button>
+              </>
             ) : backendStatus.ok ? (
               <>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-emerald-300">
@@ -215,7 +255,7 @@ export default function App() {
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                Backend sem IA (modo clássico)
+                Backend online · sem IA (modo clássico)
               </span>
             )}
           </div>
