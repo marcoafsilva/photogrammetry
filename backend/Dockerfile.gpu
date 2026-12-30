@@ -42,7 +42,7 @@ RUN python3 -m pip install --no-cache-dir \
         numpy opencv-contrib-python-headless trimesh \
         -r backend/requirements.txt \
         -r requirements-ai.txt \
-        omegaconf einops jaxtyping \
+        omegaconf einops jaxtyping imageio scikit-image \
         scikit-build-core ninja pybind11 cmake
 
 # headers do Python (necessarios para compilar o torchmcubes via CMake FindPython)
