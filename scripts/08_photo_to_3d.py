@@ -172,8 +172,13 @@ def main():
     size_m = max(w_m, h_m)
     print(f"Segmentacao: {seg_mode} | bbox {w_m*1000:.1f} x {h_m*1000:.1f} mm")
 
+    # mascara do objeto de volta na imagem original (sem precisar de rembg)
+    M_td2img = np.linalg.inv(M_img2td)
+    mask_u8 = (clean.astype(np.uint8) * 255)
+    mask_orig = cv2.warpPerspective(mask_u8, M_td2img, (W_img, H_img)) > 127
+
     print("STEP:Gerando modelo 3D", flush=True)
-    mesh = image_to_mesh(args.image, resolution=args.resolution)
+    mesh = image_to_mesh(args.image, mask=mask_orig, resolution=args.resolution)
     if isinstance(mesh, (list, tuple)):
         mesh = mesh[0]
     extent = mesh.extents

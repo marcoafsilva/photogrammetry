@@ -2,6 +2,8 @@
 
 import importlib.util
 
+import numpy as np
+
 _model = None
 
 
@@ -27,19 +29,25 @@ def _get_model():
     return _model
 
 
-def image_to_mesh(image_path, resolution=256):
-    """Gera uma malha (trimesh.Trimesh) a partir de uma unica imagem."""
-    import numpy as np
+def image_to_mesh(image_path, mask=None, resolution=256):
+    """Gera uma malha (trimesh.Trimesh) a partir de uma unica imagem.
+
+    mask: mascara bool (H,W) do objeto na imagem original (opcional). Se dada,
+    o fundo fica transparente sem precisar de rembg/onnxruntime.
+    """
     import torch
     from PIL import Image
-    model, device = _get_model()
 
-    image = Image.open(image_path).convert("RGB")
+    model, device = _get_model()
+    rgb = np.array(Image.open(image_path).convert("RGB"))
+    if mask is not None and mask.shape[:2] == rgb.shape[:2]:
+        alpha = mask.astype(np.uint8) * 255
+        image = Image.fromarray(np.dstack([rgb, alpha]), mode="RGBA")
+    else:
+        image = Image.fromarray(rgb)
+
     try:
-        import rembg
-        from tsr.utils import remove_background, resize_foreground
-        session = rembg.new_session()
-        image = remove_background(image, session)
+        from tsr.utils import resize_foreground
         image = resize_foreground(image, 0.85)
     except Exception:
         pass

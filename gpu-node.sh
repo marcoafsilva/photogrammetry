@@ -18,16 +18,27 @@ NAME=scanner3d-backend
 PORT="${PORT:-8000}"
 BOARD_MODE="${BOARD_MODE:-grid}"
 LAYOUT_PATH="${LAYOUT_PATH:-}"
+CACHE_DIR="${CACHE_DIR:-$HOME/.cache/scanner3d}"
 
 echo ">> container engine: $ENGINE"
+mkdir -p "$CACHE_DIR"
+echo ">> cache de modelos (no host): $CACHE_DIR"
+
+# 1) libera espaco de builds falhos/camadas orfas
+echo ">> limpando espaco de builds anteriores..."
+"$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+"$ENGINE" container prune -f >/dev/null 2>&1 || true
+"$ENGINE" image prune -f >/dev/null 2>&1 || true
+df -h "$(dirname "$CACHE_DIR")" 2>/dev/null | tail -1 || true
+
+# 2) build (modelos de IA NAO entram na imagem; ficam no cache do host)
+echo ">> build da imagem GPU (COLMAP CUDA + torch CUDA + TripoSR)"
 "$ENGINE" build -t "$IMAGE" -f backend/Dockerfile.gpu .
 
-"$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-
+# 3) run (GPU + cache de modelos montado)
 if [ "$ENGINE" = "docker" ]; then
   GPU_ARGS="--gpus all"
 else
-  # Bazzite: CDI + SELinux pode bloquear acesso aos /dev/nvidia* (rootless)
   GPU_ARGS="--device nvidia.com/gpu=all --security-opt label=disable"
 fi
 
@@ -35,11 +46,15 @@ echo ">> subindo container com GPU"
 "$ENGINE" run -d --name "$NAME" --restart unless-stopped \
   -p "${PORT}:8000" \
   $GPU_ARGS \
+  -v "${CACHE_DIR}:/cache" \
   -e "BOARD_MODE=${BOARD_MODE}" \
   -e "LAYOUT_PATH=${LAYOUT_PATH}" \
+  -e "HF_HOME=/cache/huggingface" \
+  -e "U2NET_HOME=/cache/u2net" \
   "$IMAGE"
 
 echo ">> checando GPU dentro do container:"
 "$ENGINE" exec "$NAME" python3 -c "import sys; sys.path.insert(0,'/app'); from backend import app; print('gpu=', app._gpu_available(), 'colmap_cuda=', app._colmap_has_cuda(), 'dense=', app._dense_available())" || true
 
-echo "Backend GPU rodando em http://localhost:${PORT}"
+echo "Pronto: http://localhost:${PORT}"
+echo "O 1o processamento baixa os modelos de IA para $CACHE_DIR (~2,5 GB)."
