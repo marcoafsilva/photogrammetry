@@ -159,8 +159,12 @@ def main():
 
     try:
         img_txt = os.path.join(sparse0_txt, "images.txt")
-        n_reg = sum(1 for line in open(img_txt)
-                    if line.strip() and not line.startswith("#") and len(line.split()) >= 10)
+        n_reg = 0
+        for line in open(img_txt):
+            parts = line.strip().split()
+            if (len(parts) >= 10 and parts[0].isdigit() and parts[8].isdigit()
+                    and parts[9].lower().endswith((".jpg", ".jpeg", ".png", ".bmp"))):
+                n_reg += 1
         print(f"COLMAP: {n_reg} imagens registradas (modelo sparse/{best})")
     except Exception:
         pass

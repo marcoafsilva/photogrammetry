@@ -30,26 +30,26 @@ def quat_to_rot(qw, qx, qy, qz):
 
 def read_colmap_images_txt(path):
     centers = {}
+    exts = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff")
     with open(path) as f:
-        lines = f.readlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i].strip()
-        if not line or line.startswith("#"):
-            i += 1
-            continue
-        parts = line.split()
-        if len(parts) >= 10:
-            image_id = parts[0]
-            qw, qx, qy, qz = map(float, parts[1:5])
-            tx, ty, tz = map(float, parts[5:8])
-            name = parts[9]
+        for line in f:
+            parts = line.strip().split()
+            if len(parts) < 10:
+                continue
+            # linha de imagem: id(int) qw..tz camera_id(int) NOME
+            if not parts[0].isdigit() or not parts[8].isdigit():
+                continue
+            if not parts[9].lower().endswith(exts):
+                continue
+            try:
+                qw, qx, qy, qz = map(float, parts[1:5])
+                tx, ty, tz = map(float, parts[5:8])
+            except ValueError:
+                continue
             R = quat_to_rot(qw, qx, qy, qz)
             t = np.array([tx, ty, tz])
+            name = os.path.basename(parts[9])
             centers[name] = (-R.T @ t).ravel()
-            i += 2  # pula a linha de POINTS2D
-        else:
-            i += 1
     return centers
 
 
@@ -94,7 +94,10 @@ def main():
 
     common = [k for k in poses if k in colmap_centers]
     if len(common) < 3:
-        print("Poucos frames em comum entre o ArUco e o COLMAP.")
+        print(f"Poucos frames em comum entre o ArUco e o COLMAP "
+              f"(poses={len(poses)}, colmap={len(colmap_centers)}).")
+        print("  exemplos poses :", sorted(poses)[:3])
+        print("  exemplos colmap:", sorted(colmap_centers)[:3])
         sys.exit(1)
 
     a_pts = [poses[k]["center_m"] for k in common]
