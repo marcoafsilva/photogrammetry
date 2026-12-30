@@ -4,5 +4,6 @@
 # Para usar a GPU (NVIDIA), instale o torch com CUDA do site oficial:
 #   https://pytorch.org/get-started/locally/
 torch
-transformers
 pillow
+# transformers 4.x: compatibilidade com TripoSR (DINOv2) e SAM/Depth Anything V2
+transformers>=4.45,<5
