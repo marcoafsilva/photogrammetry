@@ -20,6 +20,7 @@ export interface UploadHandlers {
   onStage: (stage: string) => void
   /** lista de etapas + detalhe (opcional) */
   onSteps?: (steps: JobStep[], detail: string, stepProgress?: number) => void
+  onLog?: (lines: string[]) => void
 }
 
 export interface Check {
@@ -66,6 +67,7 @@ interface JobState {
   detail?: string
   progress: number
   stepProgress?: number
+  log?: string[]
   stlUrl?: string | null
   checks?: Check[]
   error?: string | null
@@ -91,9 +93,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+export type QualityPreset = 'fast' | 'balanced' | 'high'
+
 export async function uploadMedia(
   files: File[],
   handlers: UploadHandlers,
+  options: { preset?: QualityPreset } = {},
 ): Promise<UploadResult> {
   if (DEMO_MODE) {
     return simulatePipeline(files[0], handlers)
@@ -101,6 +106,7 @@ export async function uploadMedia(
 
   const formData = new FormData()
   for (const f of files) formData.append('files', f)
+  formData.append('options', JSON.stringify({ preset: options.preset ?? 'balanced' }))
   handlers.onStage('Enviando arquivo...')
   handlers.onProgress(0)
 
@@ -127,6 +133,7 @@ export async function uploadMedia(
 
     handlers.onProgress(job.progress ?? 0)
     handlers.onSteps?.(job.steps ?? [], job.detail ?? '', job.stepProgress ?? 0)
+    handlers.onLog?.(job.log ?? [])
     const active = job.steps?.find((s) => s.state === 'active')
     if (active) handlers.onStage(active.label)
 

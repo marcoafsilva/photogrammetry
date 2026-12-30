@@ -65,6 +65,8 @@ def main():
     ap.add_argument("--colmap", default=None, help="caminho do executavel COLMAP")
     ap.add_argument("--cpu", action="store_true", help="forcar CPU")
     ap.add_argument("--gpu", action="store_true", help="forcar GPU (COLMAP com CUDA)")
+    ap.add_argument("--max-image-size", type=int, default=0,
+                    help="limita a resolucao usada no COLMAP (0 = padrao)")
     args = ap.parse_args()
 
     colmap = args.colmap or find_colmap()
@@ -109,6 +111,8 @@ def main():
         "--ImageReader.single_camera", "1",
         "--SiftExtraction.use_gpu", use_gpu,
     ]
+    if args.max_image_size and args.max_image_size > 0:
+        feat_cmd += ["--SiftExtraction.max_image_size", str(args.max_image_size)]
     cam_json = p.get("camera_json")
     if cam_json and os.path.exists(cam_json):
         try:
@@ -169,16 +173,23 @@ def main():
     except Exception:
         pass
 
-    run([colmap, "image_undistorter",
-         "--image_path", images,
-         "--input_path", sparse0,
-         "--output_path", dense,
-         "--output_type", "COLMAP"])
+    undist_cmd = [colmap, "image_undistorter",
+                  "--image_path", images,
+                  "--input_path", sparse0,
+                  "--output_path", dense,
+                  "--output_type", "COLMAP"]
+    if args.max_image_size and args.max_image_size > 0:
+        undist_cmd += ["--max_image_size", str(args.max_image_size)]
+    run(undist_cmd)
 
-    rc = run([colmap, "patch_match_stereo",
-              "--workspace_path", dense,
-              "--workspace_format", "COLMAP",
-              "--PatchMatchStereo.geom_consistency", "true"], check=False)
+    pms_cmd = [colmap, "patch_match_stereo",
+               "--workspace_path", dense,
+               "--workspace_format", "COLMAP",
+               "--PatchMatchStereo.geom_consistency", "true"]
+    if args.max_image_size and args.max_image_size > 0:
+        pms_cmd += ["--PatchMatchStereo.max_image_size", str(args.max_image_size)]
+    print(f"Resolucao COLMAP: {args.max_image_size or 'padrao'}")
+    rc = run(pms_cmd, check=False)
     if rc != 0:
         print("AVISO: a reconstrucao densa (patch_match_stereo) falhou.")
         if not use_gpu_bool:

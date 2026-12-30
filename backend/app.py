@@ -20,7 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from typing import List
 
@@ -71,6 +71,31 @@ VIDEO_FALLBACK_STEPS = [
 JOBS = {}
 JOBS_LOCK = threading.Lock()
 WORK_LOCK = threading.Lock()
+COLMAP_TIMEOUT = int(os.environ.get("COLMAP_TIMEOUT", "7200"))
+
+PRESETS = {
+    "fast": {"target_frames": 50, "colmap_max_size": 800, "triposr_resolution": 96},
+    "balanced": {"target_frames": 100, "colmap_max_size": 1200, "triposr_resolution": 128},
+    "high": {"target_frames": 160, "colmap_max_size": 2000, "triposr_resolution": 192},
+}
+
+
+def _resolve_options(raw):
+    try:
+        o = json.loads(raw or "{}")
+        if not isinstance(o, dict):
+            o = {}
+    except Exception:
+        o = {}
+    preset = str(o.get("preset", "balanced"))
+    base = dict(PRESETS.get(preset, PRESETS["balanced"]))
+    for k in ("target_frames", "colmap_max_size", "triposr_resolution"):
+        if o.get(k) is not None:
+            try:
+                base[k] = int(o[k])
+            except Exception:
+                pass
+    return base
 
 app = FastAPI(title="Scan3D backend")
 
@@ -156,8 +181,22 @@ def _new_job(kind, dense=True):
         "stlUrl": None,
         "checks": [],
         "error": None,
+        "log": [],
         "_phase": None,
     }
+
+
+def _job_log(job, line):
+    s = line.strip()
+    if not s:
+        return
+    if len(s) > 200:
+        s = s[:200] + "..."
+    with JOBS_LOCK:
+        lg = job.setdefault("log", [])
+        lg.append(s)
+        if len(lg) > 80:
+            del lg[:-80]
 
 
 def _set_step(job, index, detail=None):
@@ -319,6 +358,7 @@ def _photo_worker(job, in_path):
             steps = PHOTO_STEPS
 
             def on_line(line):
+                _job_log(job, line)
                 m = re.search(r"STEP:\s*(.+)", line)
                 if m:
                     label = m.group(1).strip()
@@ -344,6 +384,7 @@ def _single3d_worker(job, in_path):
             stl = RESULTS / f"{job['id']}.stl"
 
             def on_line(line):
+                _job_log(job, line)
                 m = re.search(r"STEP:\s*(.+)", line)
                 if m:
                     label = m.group(1).strip()
@@ -352,9 +393,12 @@ def _single3d_worker(job, in_path):
                         _set_step(job, labels.index(label))
 
             # 1) tenta 3D por IA (TripoSR)
+            opt = job.get("options") or {}
+            res = int(opt.get("triposr_resolution") or 128)
             rc, out = _run_stream([
                 "scripts/08_photo_to_3d.py", in_path,
                 "--board-mode", BOARD_MODE, "--layout-path", LAYOUT_PATH,
+                "--resolution", str(res),
                 "--out", stl,
             ], on_line)
             if rc == 0 and stl.exists():
@@ -441,7 +485,12 @@ def _video_worker(job, in_path):
                 rc = 0
                 n_frames = len(photos)
             else:
-                rc, out = _run_stream(["scripts/02_extract_frames.py", in_path])
+                opt = job.get("options") or {}
+                cmd02 = ["scripts/02_extract_frames.py", in_path]
+                tf = int(opt.get("target_frames") or 0)
+                if tf > 0:
+                    cmd02 += ["--target-frames", str(tf)]
+                rc, out = _run_stream(cmd02, lambda l: _job_log(job, l))
                 if rc != 0:
                     _fail(job, f"Falha ao extrair frames: {out[-800:]}")
                     return
@@ -451,7 +500,8 @@ def _video_worker(job, in_path):
 
             _set_step(job, 1)
             rc, out = _run_stream(["scripts/03_calibrate.py",
-                                   "--board-mode", BOARD_MODE, "--layout-path", LAYOUT_PATH])
+                                   "--board-mode", BOARD_MODE, "--layout-path", LAYOUT_PATH],
+                                  lambda l: _job_log(job, l))
             log += out
             if rc != 0:
                 _fail(job, f"Falha na calibração: {out[-800:]}")
@@ -459,7 +509,8 @@ def _video_worker(job, in_path):
 
             _set_step(job, 2)
             rc, out = _run_stream(["scripts/04_detect_aruco.py",
-                                   "--board-mode", BOARD_MODE, "--layout-path", LAYOUT_PATH])
+                                   "--board-mode", BOARD_MODE, "--layout-path", LAYOUT_PATH],
+                                  lambda l: _job_log(job, l))
             log += out
             if rc != 0:
                 _fail(job, f"Falha na detecção: {out[-800:]}")
@@ -477,6 +528,7 @@ def _video_worker(job, in_path):
                 labelmap = {"Segmentando objeto": 4, "Gerando modelo 3D": 5, "Exportando STL": 6}
 
                 def on_photo(line):
+                    _job_log(job, line)
                     m = re.search(r"STEP:\s*(.+)", line)
                     if m and m.group(1).strip() in labelmap:
                         _set_step(job, labelmap[m.group(1).strip()])
@@ -512,6 +564,7 @@ def _video_worker(job, in_path):
             cnt = {"n": 0}
 
             def on_colmap(line):
+                _job_log(job, line)
                 if line.startswith(">"):
                     low = line.lower()
                     txt = line.strip()
@@ -542,7 +595,12 @@ def _video_worker(job, in_path):
                     if mm:
                         _set_phase_frac(job, int(mm.group(1)) / max(1, int(mm.group(2))))
 
-            rc, out = _run_stream(["scripts/05_colmap.py"], on_colmap)
+            opt = job.get("options") or {}
+            cmd05 = ["scripts/05_colmap.py"]
+            mis = int(opt.get("colmap_max_size") or 0)
+            if mis > 0:
+                cmd05 += ["--max-image-size", str(mis)]
+            rc, out = _run_stream(cmd05, on_colmap, timeout=COLMAP_TIMEOUT)
             log += out
             if rc != 0:
                 hint = ""
@@ -552,7 +610,7 @@ def _video_worker(job, in_path):
                 return
 
             _set_step(job, 6)
-            rc, out = _run_stream(["scripts/06_export_stl.py", "--out", stl])
+            rc, out = _run_stream(["scripts/06_export_stl.py", "--out", stl], lambda l: _job_log(job, l))
             log += out
             if rc != 0 or not stl.exists():
                 _fail(job, f"Falha ao exportar STL: {out[-800:]}")
@@ -587,7 +645,7 @@ def status():
 
 
 @app.post("/api/upload")
-async def upload(files: List[UploadFile] = File(...)):
+async def upload(files: List[UploadFile] = File(...), options: str = Form("{}")):
     if not files:
         raise HTTPException(status_code=400, detail="Nenhum arquivo enviado.")
     saved = []
@@ -609,6 +667,7 @@ async def upload(files: List[UploadFile] = File(...)):
         raise HTTPException(status_code=400, detail="Envie um video OU uma ou mais fotos.")
 
     job = _new_job(kind, dense=_dense_available())
+    job["options"] = _resolve_options(options)
     paths = []
     for i, (ext, is_image, _is_video, f) in enumerate(saved):
         if not ext:

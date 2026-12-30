@@ -22,6 +22,8 @@ def main():
     ap.add_argument("video", nargs="?", default=config.PATHS["input_video"])
     ap.add_argument("--stride", type=int, default=config.FRAMES["stride"])
     ap.add_argument("--max-frames", type=int, default=config.FRAMES["max_frames"])
+    ap.add_argument("--target-frames", type=int, default=0,
+                    help="se >0, escolhe stride para pegar ~N frames no video todo")
     args = ap.parse_args()
 
     out_dir = config.PATHS["frames"]
@@ -32,6 +34,13 @@ def main():
         print(f"Nao consegui abrir o video: {args.video}")
         sys.exit(1)
 
+    stride = args.stride
+    if args.target_frames and args.target_frames > 0:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        if total > 0:
+            stride = max(1, int(round(total / args.target_frames)))
+            print(f"Amostrando ~{args.target_frames} frames (stride={stride})")
+
     fps = cap.get(cv2.CAP_PROP_FPS)
     print(f"Video: {args.video} ({fps:.1f} fps)")
 
@@ -41,7 +50,7 @@ def main():
         ok, frame = cap.read()
         if not ok:
             break
-        if count % args.stride != 0:
+        if count % stride != 0:
             count += 1
             continue
         name = f"frame_{saved:05d}.jpg"

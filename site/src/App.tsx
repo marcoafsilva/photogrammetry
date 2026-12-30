@@ -40,6 +40,7 @@ const STEPS = [
 export default function App() {
   const [tab, setTab] = useState<'scan' | 'tags'>('scan')
   const [files, setFiles] = useState<File[]>([])
+  const [quality, setQuality] = useState<'fast' | 'balanced' | 'high'>('balanced')
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [status, setStatus] = useState<PipelineStatus>('idle')
   const [progress, setProgress] = useState(0)
@@ -49,6 +50,7 @@ export default function App() {
   const [steps, setSteps] = useState<JobStep[]>([])
   const [stepProgress, setStepProgress] = useState(0)
   const [detail, setDetail] = useState('')
+  const [logLines, setLogLines] = useState<string[]>([])
   const [backendStatus, setBackendStatus] = useState<BackendStatus | null | undefined>(undefined)
   const [waking, setWaking] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -110,6 +112,7 @@ export default function App() {
     setSteps([])
     setStepProgress(0)
     setDetail('')
+    setLogLines([])
     setError(null)
   }
 
@@ -122,6 +125,7 @@ export default function App() {
     setSteps([])
     setStepProgress(0)
     setDetail('')
+    setLogLines([])
     try {
       const res = await uploadMedia(files, {
         onProgress: setProgress,
@@ -131,7 +135,8 @@ export default function App() {
           setDetail(d)
           setStepProgress(p ?? 0)
         },
-      })
+        onLog: setLogLines,
+      }, { preset: quality })
       setResultUrl(res.stlUrl)
       setChecks(res.checks ?? [])
       setStatus('done')
@@ -141,7 +146,7 @@ export default function App() {
     } finally {
       runningRef.current = false
     }
-  }, [files])
+  }, [files, quality])
 
   function reset() {
     previewUrls.forEach(revoke)
@@ -153,6 +158,7 @@ export default function App() {
     setSteps([])
     setStepProgress(0)
     setDetail('')
+    setLogLines([])
     setStatus('idle')
     setProgress(0)
     setStage('')
@@ -270,7 +276,32 @@ export default function App() {
             )}
           </div>
 
-          <div className="mt-6 mb-6 flex items-center gap-2">
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500">Qualidade:</span>
+            {(['fast', 'balanced', 'high'] as const).map((q) => (
+              <button
+                key={q}
+                onClick={() => setQuality(q)}
+                className={[
+                  'rounded-full px-3 py-1 font-semibold transition-colors',
+                  quality === q
+                    ? 'bg-indigo-500 text-white'
+                    : 'bg-white/5 text-slate-400 hover:text-white',
+                ].join(' ')}
+              >
+                {q === 'fast' ? 'Rápido' : q === 'balanced' ? 'Equilibrado' : 'Alta'}
+              </button>
+            ))}
+            <span className="text-slate-500">
+              {quality === 'fast'
+                ? 'menos frames / menor resolução (mais leve)'
+                : quality === 'balanced'
+                  ? 'padrão'
+                  : 'mais frames / maior resolução (mais lento)'}
+            </span>
+          </div>
+
+          <div className="mt-4 mb-6 flex items-center gap-2">
             {STEPS.map((s, i) => (
               <div key={s.n} className="flex flex-1 items-center gap-2">
                 <div
@@ -392,6 +423,16 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
+              )}
+              {logLines.length > 0 && (
+                <div className="rounded-2xl border border-white/10 bg-slate-950/80 p-3">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Log
+                  </p>
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-snug text-slate-400">
+                    {logLines.slice(-14).join('\n')}
+                  </pre>
+                </div>
               )}
               <div className="shimmer h-20 rounded-2xl" />
             </div>

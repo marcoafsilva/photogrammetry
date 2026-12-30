@@ -65,6 +65,7 @@ echo ">> subindo container com GPU"
   -e "HF_HOME=/cache/huggingface" \
   -e "U2NET_HOME=/cache/u2net" \
   -e "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True" \
+  -e "COLMAP_TIMEOUT=${COLMAP_TIMEOUT:-7200}" \
   "$IMAGE"
 
 echo ">> checando GPU dentro do container:"
