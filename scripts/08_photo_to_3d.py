@@ -62,7 +62,7 @@ def main():
     ap.add_argument("--layout-path", default=config.LAYOUT_PATH)
     ap.add_argument("--out", default="output/model.stl")
     ap.add_argument("--no-auto-layout", action="store_true")
-    ap.add_argument("--resolution", type=int, default=256)
+    ap.add_argument("--resolution", type=int, default=128)
     args = ap.parse_args()
 
     from src.ai import ai_available, segment_sam

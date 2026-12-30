@@ -59,6 +59,7 @@ ENV HF_HUB_DOWNLOAD_TIMEOUT=60 \
     HF_HUB_ETAG_TIMEOUT=30 \
     HF_HOME=/cache/huggingface \
     U2NET_HOME=/cache/u2net \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     QT_QPA_PLATFORM=offscreen
 
 COPY . .

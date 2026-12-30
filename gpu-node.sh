@@ -51,6 +51,7 @@ echo ">> subindo container com GPU"
   -e "LAYOUT_PATH=${LAYOUT_PATH}" \
   -e "HF_HOME=/cache/huggingface" \
   -e "U2NET_HOME=/cache/u2net" \
+  -e "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True" \
   "$IMAGE"
 
 echo ">> checando GPU dentro do container:"

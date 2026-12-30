@@ -59,5 +59,19 @@ def image_to_mesh(image_path, mask=None, resolution=256):
 
     with torch.no_grad():
         scene_codes = model([image], device=device)
-    meshes = model.extract_mesh(scene_codes, False, resolution=resolution)
-    return meshes[0]
+
+    res = int(resolution)
+    last_err = None
+    for _ in range(4):
+        if device == "cuda":
+            torch.cuda.empty_cache()
+        try:
+            meshes = model.extract_mesh(scene_codes, False, resolution=res)
+            return meshes[0]
+        except RuntimeError as e:
+            if "out of memory" in str(e).lower() and res > 64:
+                last_err = e
+                res = max(64, res // 2)
+                continue
+            raise
+    raise last_err if last_err else RuntimeError("Falha ao extrair a malha")
