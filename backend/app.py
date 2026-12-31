@@ -195,8 +195,8 @@ def _job_log(job, line):
     with JOBS_LOCK:
         lg = job.setdefault("log", [])
         lg.append(s)
-        if len(lg) > 80:
-            del lg[:-80]
+        if len(lg) > 200:
+            del lg[:-200]
 
 
 def _set_step(job, index, detail=None):
@@ -264,6 +264,13 @@ def _fail(job, message):
         job["status"] = "error"
         job["error"] = message
         job["_phase"] = None
+        try:
+            logs_dir = OUTPUT / "logs"
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            with open(logs_dir / f"{job['id']}.log", "w") as f:
+                f.write(message + "\n\n" + "\n".join(job.get("log") or []))
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------------------

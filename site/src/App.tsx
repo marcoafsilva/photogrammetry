@@ -496,6 +496,16 @@ export default function App() {
                 <p className="text-sm font-semibold text-rose-300">Algo deu errado</p>
                 <p className="mt-1 text-sm text-rose-200/80">{error}</p>
               </div>
+              {logLines.length > 0 && (
+                <div className="rounded-2xl border border-white/10 bg-slate-950/80 p-3">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Log
+                  </p>
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-snug text-slate-400">
+                    {logLines.slice(-14).join('\n')}
+                  </pre>
+                </div>
+              )}
               <button
                 onClick={start}
                 className="w-full rounded-2xl bg-white/10 px-5 py-3.5 text-sm font-bold text-white hover:bg-white/15"
