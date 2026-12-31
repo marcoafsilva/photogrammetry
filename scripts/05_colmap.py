@@ -99,8 +99,9 @@ def main():
         use_gpu_bool = gpu_available() and colmap_has_cuda(colmap)
     use_gpu = "1" if use_gpu_bool else "0"
 
+    n_in = len(glob.glob(os.path.join(images, "*")))
     print(f"Usando COLMAP: {colmap}")
-    print(f"Imagens de entrada: {images}")
+    print(f"Imagens de entrada: {images} ({n_in} imagens)")
     print(f"SIFT na GPU: {use_gpu_bool}")
 
     feat_cmd = [

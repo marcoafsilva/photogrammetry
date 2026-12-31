@@ -360,6 +360,7 @@ def _video_checks(log):
 
 def _photo_worker(job, in_path):
     with WORK_LOCK:
+        _reset_workdirs()
         try:
             stl = RESULTS / f"{job['id']}.stl"
             steps = PHOTO_STEPS
@@ -387,6 +388,7 @@ def _photo_worker(job, in_path):
 
 def _single3d_worker(job, in_path):
     with WORK_LOCK:
+        _reset_workdirs()
         try:
             stl = RESULTS / f"{job['id']}.stl"
 
@@ -443,6 +445,21 @@ def _single3d_worker(job, in_path):
             _fail(job, f"Erro: {e}")
 
 
+def _reset_workdirs():
+    """Limpa pastas de trabalho entre jobs (evita misturar frames/colmap antigos)."""
+    try:
+        for name in ("frames", "frames_masked", "colmap"):
+            shutil.rmtree(OUTPUT / name, ignore_errors=True)
+        for name in ("poses.json", "camera.json", "mesh.ply", "photo_topdown.png",
+                     "photo_mask.png"):
+            try:
+                (OUTPUT / name).unlink()
+            except FileNotFoundError:
+                pass
+    except Exception:
+        pass
+
+
 def _pick_best_frame():
     """Escolhe o frame mais 'de cima' (melhor para relevo 2.5D) via poses.json."""
     frames_dir = OUTPUT / "frames"
@@ -475,6 +492,7 @@ def _pick_best_frame():
 
 def _video_worker(job, in_path):
     with WORK_LOCK:
+        _reset_workdirs()
         try:
             stl = RESULTS / f"{job['id']}.stl"
             log = ""
